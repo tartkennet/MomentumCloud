@@ -84,7 +84,7 @@ def apply_events(account, market, fx, now):
     for event in sorted(market.dividends,key=lambda e:e["ex_dividend_date"]):
         day,ticker = event["ex_dividend_date"],event["ticker"]
         key = "DIVIDEND:"+str(event.get("id") or digest(event))
-        if not START<=day<=market.day or day<through or ticker not in account["holdings"] or any(x["id"]==key for x in account["events"]):
+        if not START<=day<=event_day or day<through or ticker not in account["holdings"] or any(x["id"]==key for x in account["events"]):
             continue
         # A holding bought after its ex-date has no entitlement.
         if account["holdings"][ticker]["first_session"]>=day:
@@ -141,9 +141,8 @@ def commit(account, ranked, nav, fx, day, now, reason, forced=(), protective_onl
                                score=row["score"] if row else None))
     for row in targets:
         ticker = row["ticker"]
-        if ticker in account["holdings"]:
-            continue
-        quantity = amounts.get(ticker,0)
+        held=account["holdings"].get(ticker,{}).get("quantity",0)
+        quantity=max(0,amounts.get(ticker,0)-math.floor(held+1e-8))
         if quantity:
             orders.append(dict(ticker=ticker,side="BUY",quantity=quantity,limit=row["price"]*1.03,
                                reason=reason,score=row["score"],sector=row["sector"],cik=row["cik"]))
@@ -228,10 +227,17 @@ def execute(account, market, fx, now, quote_fn=execution_quote):
         else:
             account["cash_sek"] -= notional*rate+fees
             if ticker in account["holdings"]:
-                # An idempotent retry may never add the same committed purchase twice.
-                raise ValueError("UNEXPECTED_DUPLICATE_BUY")
-            account["holdings"][ticker] = dict(quantity=quantity,first_session=now.astimezone(NY).date().isoformat(),
-                cost_sek=notional*rate+fees,cost_usd_per_share=price,peak=price,sector=order["sector"],cik=order["cik"])
+                holding=account["holdings"][ticker]
+                if holding["cik"]!=order["cik"]:
+                    raise ValueError("TOPUP_ISSUER_MISMATCH")
+                old_quantity=holding["quantity"]
+                holding["quantity"]+=quantity
+                holding["cost_usd_per_share"]=(old_quantity*holding["cost_usd_per_share"]+notional)/holding["quantity"]
+                holding["cost_sek"]+=notional*rate+fees
+                holding["peak"]=max(holding["peak"],price)
+            else:
+                account["holdings"][ticker] = dict(quantity=quantity,first_session=now.astimezone(NY).date().isoformat(),
+                    cost_sek=notional*rate+fees,cost_usd_per_share=price,peak=price,sector=order["sector"],cik=order["cik"])
         account["trades"].append(dict(id=transaction_id,sequence=len(account["trades"])+1,session=now.astimezone(NY).date().isoformat(),
             recorded_at=now.isoformat(),decision_at=proposal["created_at"],signal_date=proposal["signal_date"],
             quote_as_of=quote["as_of"],ticker=ticker,side=order["side"],quantity=quantity,price_usd=price,

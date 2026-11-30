@@ -41,6 +41,22 @@ class SignalTests(unittest.TestCase):
             self.assertEqual(profile["shares_as_of"],"2026-11-27")
             self.assertEqual(profile["market_cap"],500000000)
 
+    def test_idle_cash_can_top_up_whole_shares_and_ex_date_claim_precedes_sale(self):
+        from momentum2_portfolio import apply_events
+        now=datetime(2026,12,2,16,tzinfo=timezone.utc)
+        state=initialize(now)
+        account=state["accounts"]["A"]
+        ranked=rank(rows(),"A")
+        account["holdings"]={"T13":dict(quantity=1,first_session="2026-12-01",
+            cost_sek=200,cost_usd_per_share=20,peak=20,sector=ranked[0]["sector"],cik=ranked[0]["cik"])}
+        account["cash_sek"]=24800
+        proposal=commit(account,ranked,25000,dict(usdsek=10,date="2026-12-02"),"2026-12-01",now,"CASH_REINVESTMENT")
+        self.assertTrue(any(o["side"]=="BUY" and o["ticker"]=="T13" and o["quantity"]>=1 for o in proposal["orders"]))
+        market=SimpleNamespace(day="2026-12-01",splits=[],dividends=[dict(id="D",ticker="T13",
+            ex_dividend_date="2026-12-02",cash_amount=1,currency="USD",pay_date="2026-12-10")])
+        apply_events(account,market,dict(usdsek=10,date="2026-12-02"),now)
+        self.assertEqual(account["receivables"][0]["amount_usd"],1)
+
     def test_exact_weights_and_young_ipo_normalization(self):
         young=bars(70)
         m=metrics(young,[],[],young[-1]["date"])
