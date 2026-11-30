@@ -17,6 +17,14 @@ def main():
         for i in range(60)]
     report["rankings"]={m:fixture[:50] for m in ("A","B","C")}
     report["fx"]=dict(usdsek=10.,date="2026-11-30",source="ISOLATED_TEST")
+    report["screening"]=dict(total=5288,analyzed=2495,qualified=60,excluded=5228,complete=False,profile_coverage=.02,
+        reasons={"INCREMENTAL_COLLECTION_BUDGET":2793,"MARKET_CAP_UNDER_300M_USD":250})
+    report["sources"]=[dict(source="Massive",status="VERIFIED_COMPLETED_SESSIONS",as_of="2026-11-27")]
+    report["evaluation"]=dict(named_examples=[dict(ticker="ANF",status="EXCLUDED",reason="INCREMENTAL_COLLECTION_BUDGET")],
+        strongest_1m=[dict(ticker="TEST000",return_1m=.1,trend_start="2026-09-20",
+        first_observed_at="2026-11-30T22:00:00+00:00",earlier_exclusion={"reason":"MARKET_CAP_NOT_VERIFIABLE"})])
+    report["accounts"]["A"]["positions"]=[dict(ticker="TEST000",quantity=1,value_sek=200,return_pct=-.5,score=99,exit_level=18)]
+    report["accounts"]["A"]["pending"]=dict(orders=[dict(ticker="TEST001",side="BUY",quantity=2,reason="INITIAL_PAPER_PORTFOLIO")])
     def reply(route):
         from urllib.parse import urlparse,parse_qs
         query=parse_qs(urlparse(route.request.url).query)
@@ -63,6 +71,7 @@ def main():
                 assert "kapitalunderskott" in page.locator("#capital-preview").inner_text()
                 assert page.locator("#capital-preview tbody tr").count()==10
                 assert all(int(x)>0 for x in page.locator("#capital-preview tbody tr td:nth-child(2)").all_text_contents())
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
                 page.locator("nav [data-tab=overview]").click()
                 page.screenshot(path=str(out/("mobile-"+str(width)+".png")),full_page=True)
                 assert not errors,errors
