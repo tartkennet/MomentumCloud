@@ -23,8 +23,8 @@ function timing(data, now = Date.now()) {
   const attempts = [];
   for (let day = 0; day < 9; day++) {
     const date = new Date(now + day * 86400000);
-    if ([0, 6].includes(date.getUTCDay())) continue;
-    for (const hour of [5, 6, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]) {
+    if (date.getUTCDay() === 0) continue;
+    for (const hour of Array.from({length: 23}, (_, i) => i)) {
       for (const minute of [7, 27, 47]) {
         const d = new Date(date); d.setUTCHours(hour, minute, 0, 0);
         if (+d > now) attempts.push(+d);

@@ -127,7 +127,7 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
     prices = {t:b[1] for t,b in market.bars_by_day[market.day].items() if b and finite(b[1])}
     accounts = {}
     for model,account in state["accounts"].items():
-        pending_valuation=any(t["session"]>market.day for t in account["trades"])
+        pending_valuation=any(t["session"]>market.day for t in account["trades"]) or any(e.get("effective","")>market.day for e in account["events"])
         try:
             values = value(account,prices,fx["usdsek"])
             if pending_valuation:
@@ -159,7 +159,7 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
         mode="PAPER_ONLY",live_approved=False,broker_orders_enabled=False,
         generated_at=now.isoformat(),last_success_at=now.isoformat(),price_as_of=market.day,
         expected_price_as_of=market.cal["expected_close"],market_calendar=market.cal,
-        status="PRESTART" if now.astimezone(NY).date().isoformat()<START else "PAPER_ACTIVE" if any(a["trades"] for a in accounts.values()) else "PAPER_WAITING_FOR_EXECUTION_DATA",
+        status="DATA_BLOCKED" if errors else "PRESTART" if now.astimezone(NY).date().isoformat()<START else "PAPER_ACTIVE" if any(a["trades"] for a in accounts.values()) else "PAPER_WAITING_FOR_EXECUTION_DATA",
         screening=screening,rankings={m:[slim(r) for r in rows] for m,rows in rankings.items()},
         top50={m:[slim(r) for r in rows[:50]] for m,rows in rankings.items()},exclusions=exclusions,
         accounts=accounts,primary_model="A",fx={k:v for k,v in fx.items() if k!="rates"},sources=market.status,

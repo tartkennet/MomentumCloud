@@ -67,10 +67,11 @@ def audit(state):
 
 def apply_events(account, market, fx, now):
     through = account["processed_through"] or START
+    event_day=max(market.day,now.astimezone(NY).date().isoformat())
     for event in sorted(market.splits,key=lambda e:e["execution_date"]):
         day,ticker = event["execution_date"],event["ticker"]
         key = "SPLIT:"+str(event.get("id") or digest(event))
-        if not START<=day<=market.day or day<through or any(x["id"]==key for x in account["events"]):
+        if not START<=day<=event_day or day<through or any(x["id"]==key for x in account["events"]):
             continue
         if ticker not in account["holdings"]:
             continue
@@ -103,7 +104,7 @@ def apply_events(account, market, fx, now):
         else:
             remaining.append(claim)
     account["receivables"] = remaining
-    account["processed_through"] = market.day
+    account["processed_through"] = event_day
 
 
 def value(account, prices, fx):
@@ -248,7 +249,7 @@ def mark(account, day, prices, fx, now):
     if account["equity"] and account["equity"][-1]["date"]>=day:
         return
     # Fills observed after this close must not be valued backwards at that close.
-    if any(t["session"]>day for t in account["trades"]):
+    if any(t["session"]>day for t in account["trades"]) or any(e.get("effective","")>day for e in account["events"]):
         return
     valuation = value(account,prices,fx["usdsek"])
     account["equity"].append(dict(date=day,observed_at=now.isoformat(),fx=fx["usdsek"],fx_date=fx["date"],

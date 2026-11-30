@@ -6,8 +6,7 @@ on:
     branches: [main, momentumcloud-2-20261201]
     paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2.py','tests/momentum2.test.js','.github/workflows/momentum2.yml','docs/MOMENTUM2_PROTOCOL.md']
   schedule:
-    - cron: '7,27,47 13-22 * * 1-5'
-    - cron: '7,27,47 5,6,8,10,12 * * 1-6'
+    - cron: '7,27,47 0-22 * * 1-6'
 permissions:
   contents: write
   actions: read

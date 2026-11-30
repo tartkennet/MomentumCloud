@@ -169,17 +169,18 @@ class Market:
         path = directory/(kind+".json")
         old = read_json(path) if path.exists() else None
         start = self.days[0]
-        if old and old["start"]<=start and old["through"]>=self.day:
+        through=max(self.day,self.now.astimezone(NY).date().isoformat())
+        if old and old["start"]<=start and old["through"]>=through:
             rows = old["rows"]
         else:
             self.budget()
             begin = old["through"] if old and old["start"]<=start else start
             params = {column+(".gt" if old and old["start"]<=start else ".gte"):begin,
-                      column+".lte":self.day, "limit":5000, "sort":column+".asc"}
+                      column+".lte":through, "limit":5000, "sort":column+".asc"}
             added = self.client.pages("/stocks/v1/"+kind, params)
             rows = (old["rows"] if old and old["start"]<=start else [])+added
             rows = list({r.get("id") or json.dumps(r,sort_keys=True):r for r in rows}.values())
-            atomic_json(path, dict(start=min(start, old["start"]) if old else start, through=self.day, rows=rows))
+            atomic_json(path, dict(start=min(start, old["start"]) if old else start, through=through, rows=rows))
         setattr(self, kind, rows)
 
     def history(self, ticker):
