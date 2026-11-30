@@ -2,6 +2,8 @@ name: MomentumCloud 2 automated paper portfolios
 run-name: Momentum 2 ${{ github.event_name }} ${{ github.run_attempt }}
 on:
   workflow_dispatch:
+  pull_request:
+    paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2.py','tests/momentum2.test.js','.github/workflows/momentum2.yml']
   push:
     branches: [main, momentumcloud-2-20261201]
     paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2.py','tests/momentum2.test.js','.github/workflows/momentum2.yml','docs/MOMENTUM2_PROTOCOL.md']
@@ -11,7 +13,7 @@ permissions:
   contents: write
   actions: read
 concurrency:
-  group: momentumcloud-2-paper-and-inputs
+  group: momentumcloud-2-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'paper-and-inputs' }}
   cancel-in-progress: false
 jobs:
   verify:
@@ -39,6 +41,7 @@ jobs:
           path: momentum2_browser_checks/
           retention-days: 7
   paper:
+    if: github.event_name != 'pull_request'
     needs: verify
     permissions:
       contents: write
