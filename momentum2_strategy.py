@@ -113,6 +113,10 @@ def metrics(bars, splits, dividends, as_of, benchmark=None):
     distance = RULES["atr_multiple"]*(atr if atr else statistics.stdev(ret[-21:])*close)
     if not finite(distance) or distance <= 0:
         raise ValueError("VOLATILITY_NOT_MEASURABLE")
+    trend_index=len(tr)-1
+    while trend_index>=50 and tr[trend_index]>statistics.fmean(tr[trend_index-49:trend_index+1]) and tr[trend_index]/tr[trend_index-21]>1:
+        trend_index-=1
+    trend_start=rows[trend_index+1]["date"] if trend_index<len(tr)-1 else None
     relative = None
     if benchmark and len(benchmark) > 63:
         relative = (1+answer["r63"])/(benchmark[-1]/benchmark[-64])-1
@@ -123,6 +127,7 @@ def metrics(bars, splits, dividends, as_of, benchmark=None):
                   sma50=sma50, sma200=sma200, drawdown_from_high=tr[-1]/peak-1,
                   recovery_from_low=tr[-1]/recent_low-1, worst_drawdown=min(drawdowns),
                   volume_ratio=vol5/prior20 if prior20>0 else None,
+                  positive_trend_start=trend_start,trend_start_left_censored=bool(trend_start and trend_index<50),
                   atr14=atr, exit_distance=distance,
                   exit_method="ATR14_X3.5" if atr else "DAILY_STD21_X_PRICE_X3.5",
                   overextension_warning=bool(answer["r21"]>.40 or tr[-1]/sma50>1.30),

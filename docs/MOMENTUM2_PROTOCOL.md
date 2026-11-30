@@ -108,3 +108,7 @@ use zero risk-free rate until an appropriate dated risk-free series is integrate
 
 Missed-winner and early-exit diagnostics are stored from actual observations.
 No parameter is automatically changed based on these diagnostics.
+
+Trend-start diagnostics use the start of the current run of closes above SMA50
+with positive21-session return. Left-censored starts are explicitly labelled.
+Identification and exclusion dates come from immutable stored screens.
