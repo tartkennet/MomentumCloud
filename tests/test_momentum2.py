@@ -77,6 +77,17 @@ class SignalTests(unittest.TestCase):
         account["decision_month"]="2026-12"
         self.assertEqual(next_rebalance(account,calendar(now),now),"2027-01-04")
 
+    def test_identification_uses_observation_day_not_an_older_signal_close(self):
+        from momentum2 import evaluate
+        now=datetime(2026,11,30,22,tzinfo=timezone.utc)
+        state=initialize(now)
+        ranked={m:rank([dict(r,r1=.01)],m) for m in WEIGHTS for r in [rows()[0]]}
+        report=evaluate(state,[dict(rows()[0],r1=.01)],[],"2026-11-27",now,ranked)
+        entry=state["evaluation"]["T0"]
+        self.assertEqual(entry["first_identified"],"2026-11-30")
+        self.assertEqual(entry["first_signal_as_of"],"2026-11-27")
+        self.assertEqual(report["strongest_1m"][0]["first_top20_observed_at"]["A"],now.isoformat())
+
     def test_exact_weights_and_young_ipo_normalization(self):
         young=bars(70)
         m=metrics(young,[],[],young[-1]["date"])

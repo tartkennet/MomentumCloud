@@ -102,12 +102,18 @@ def evaluate(state,rows,excluded,day,now,rankings):
             entry["last_exclusion"]=dict(day=day,reason=row["reason"])
     for row in rows:
         entry=stored.setdefault(row["ticker"],{})
-        entry.setdefault("first_identified",day)
+        entry.setdefault("first_signal_as_of",entry.get("first_identified",day))
         entry.setdefault("first_observed_at",now.isoformat())
+        entry["first_identified"]=datetime.fromisoformat(entry["first_observed_at"]).astimezone(NY).date().isoformat()
         entry["last_qualified"]=day
         for model,names in ranked_names.items():
             if row["ticker"] in names:
-                entry.setdefault("first_top20_"+model,day)
+                key="first_top20_"+model
+                if key not in entry:
+                    entry[key]=day
+                    entry["first_top20_observed_at_"+model]=now.isoformat()
+                elif entry[key]==entry["first_signal_as_of"]:
+                    entry.setdefault("first_top20_observed_at_"+model,entry["first_observed_at"])
     winners = sorted(rows,key=lambda r:(-r.get("r21",0),r["ticker"]))[:20]
     for row in winners:
         entry = stored[row["ticker"]]
@@ -140,7 +146,8 @@ def evaluate(state,rows,excluded,day,now,rankings):
         strongest_1m=[dict(ticker=r["ticker"],return_1m=r["r21"],return_3m=r["r63"],
         first_identified=stored[r["ticker"]]["first_identified"],trend_start=r.get("positive_trend_start"),
         trend_start_left_censored=r.get("trend_start_left_censored"),earlier_exclusion=stored[r["ticker"]].get("last_exclusion"),
-        first_top20={m:stored[r["ticker"]].get("first_top20_"+m) for m in WEIGHTS}) for r in winners],
+        first_top20_signal_as_of={m:stored[r["ticker"]].get("first_top20_"+m) for m in WEIGHTS},
+        first_top20_observed_at={m:stored[r["ticker"]].get("first_top20_observed_at_"+m) for m in WEIGHTS}) for r in winners],
         named_examples=checks,early_exit_followup=early_sales[-40:],suggestions=suggestions,
         parameter_changes_automatic=False,scope="Observed diagnostics only. No hindsight-selected parameter updates.")
 
