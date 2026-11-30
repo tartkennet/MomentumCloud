@@ -1,8 +1,20 @@
 'use strict';
 const fs = require('node:fs/promises');
+const crypto=require('node:crypto');
+const zlib=require('node:zlib');
 const path = require('node:path');
-const SOURCE = 'https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/momentum2-observed-snapshots/public/data/momentum2.json';
+const SOURCE = 'https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/momentum2-observed-snapshots/public/data/momentum2.enc.json';
 const VERSION = 'momentumcloud-2.0-20261201';
+
+function decryptEnvelope(envelope,privateKey=process.env.MOMENTUM2_REPORT_PRIVATE_KEY){
+  if(envelope.format!=='M2E1'||!privateKey)throw new Error('Owner decryption unavailable');
+  const key=crypto.privateDecrypt({key:privateKey,oaepHash:'sha256',padding:crypto.constants.RSA_PKCS1_OAEP_PADDING},Buffer.from(envelope.key,'base64'));
+  const payload=Buffer.from(envelope.ciphertext,'base64');
+  const cipher=crypto.createDecipheriv('aes-256-gcm',key,Buffer.from(envelope.nonce,'base64'));
+  cipher.setAAD(Buffer.from('momentum2-private-v1'));cipher.setAuthTag(payload.subarray(-16));
+  const plain=Buffer.concat([cipher.update(payload.subarray(0,-16)),cipher.final()]);
+  return JSON.parse(zlib.gunzipSync(plain).toString('utf8'));
+}
 
 function validate(data) {
   if (data.schema_version !== 2 || data.version !== VERSION || data.mode !== 'PAPER_ONLY' ||
@@ -68,7 +80,7 @@ module.exports = async function handler(req, res) {
       signal: AbortSignal.timeout(8000), headers: {'cache-control': 'no-cache'}
     });
     if (!response.ok) throw new Error('Source unavailable');
-    data = validate(await response.json());
+    data = validate(decryptEnvelope(await response.json()));
     data.delivery = {verified: true, source: 'append_only_server_journal'};
     data.operations = timing(data);
     if (data.operations.delayed) data.errors = [...(data.errors || []), 'SCHEDULED_COLLECTION_OVERDUE'];
@@ -90,3 +102,5 @@ module.exports.validate = validate;
 module.exports.timing = timing;
 
 module.exports.publicReport = publicReport;
+
+module.exports.decryptEnvelope=decryptEnvelope;

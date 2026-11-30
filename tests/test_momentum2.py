@@ -144,6 +144,22 @@ class SignalTests(unittest.TestCase):
         with self.assertRaises(DataBlocked):
             dated_fx(dict(usdsek=12,date="2026-12-02"),"2026-12-01")
 
+    def test_private_report_encryption_round_trips_in_the_deployed_node_decoder(self):
+        import json,os,subprocess
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from momentum2_private import seal_report
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        private=key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()).decode()
+        public=key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo)
+        value={"paper_only":True,"ticker":"ISOLATED_TEST","price":23.45}
+        envelope=seal_report(value,public)
+        self.assertNotIn("ISOLATED_TEST",json.dumps(envelope))
+        script="let s='';process.stdin.on('data',x=>s+=x);process.stdin.on('end',()=>process.stdout.write(JSON.stringify(require('./api/momentum2').decryptEnvelope(JSON.parse(s)))));"
+        answer=subprocess.check_output(["node","-e",script],input=json.dumps(envelope),text=True,
+            env=dict(os.environ,MOMENTUM2_REPORT_PRIVATE_KEY=private))
+        self.assertEqual(json.loads(answer),value)
+
     def test_exact_weights_and_young_ipo_normalization(self):
         young=bars(70)
         m=metrics(young,[],[],young[-1]["date"])
