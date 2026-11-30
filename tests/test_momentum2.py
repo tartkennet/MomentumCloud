@@ -66,6 +66,7 @@ class SignalTests(unittest.TestCase):
                         "2026-12-01",now,"MONTHLY_REBALANCE")
         sells={o["ticker"]:o["quantity"] for o in proposal["orders"] if o["side"]=="SELL"}
         self.assertEqual(set(sells),{"T9","T10","T11"})
+        self.assertTrue(all(o["reason"]=="SECTOR_CONCENTRATION_REBALANCE" for o in proposal["orders"] if o["side"]=="SELL"))
         remaining=sum((10-sells[t])*20*10 for t in sells)
         self.assertLessEqual(remaining,4000)
 

@@ -142,7 +142,13 @@ def commit(account, ranked, nav, fx, day, now, reason, forced=(), protective_onl
             # Small rank/weight drift does not force the sale of winners.
             desired = quantity
         if quantity>desired:
-            orders.append(dict(ticker=ticker,side="SELL",quantity=quantity-desired,reason=forced.get(ticker,reason) if isinstance(forced,dict) else reason,
+            exit_reason=forced.get(ticker,reason) if isinstance(forced,dict) else reason
+            if ticker not in forced and trim_ratio>=1 and row:
+                if holding["quantity"]*row["price"]*fx["usdsek"]>nav*.25:
+                    exit_reason="POSITION_CONCENTRATION_REBALANCE"
+                elif sector_values[holding["sector"]]>nav*RULES["max_sector_weight"]:
+                    exit_reason="SECTOR_CONCENTRATION_REBALANCE"
+            orders.append(dict(ticker=ticker,side="SELL",quantity=quantity-desired,reason=exit_reason,
                                score=row["score"] if row else None))
     for row in targets:
         ticker = row["ticker"]
