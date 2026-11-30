@@ -56,3 +56,7 @@ jobs:
           git('push','origin','HEAD:refs/heads/'+branch)
           print('CI_PRIVATE_RECEIVER_SEALED',flush=True)
           PY
+      - name: Start the full resumable collection before the next scheduled interval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run momentum2.yml --ref main --repo "${{ github.repository }}"
