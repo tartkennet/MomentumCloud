@@ -166,7 +166,7 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
         source_capabilities=dict(historical_daily="VERIFIED",intraday="BLOCKED_MASSIVE_HTTP_403_NO_ALTERNATE_KEY"
             if not any(os.getenv(k) for k in ("FINNHUB_API_KEY","ALPACA_API_KEY")) else "CHECK_PER_EXECUTION",
             free_fallbacks=dict(finnhub_configured=bool(os.getenv("FINNHUB_API_KEY")),
-                               alpaca_configured=bool(os.getenv("ALPACA_API_KEY") and os.getenv("ALPACA_SECRET_KEY"))),
+                               alpaca_configured=bool(os.getenv("ALPACA_API_KEY") and os.getenv("ALPACA_SECRET_KEY")))),
         risk_rules=RULES,weights=WEIGHTS,benchmarks=state["benchmarks"],evaluation=state.get("evaluation_report",{}),
         accounting_audit=independent,model_fingerprint=state["model_fingerprint"],
         historical_backtest=state.get("historical_backtest",dict(status="DATA_BLOCKED",reason="No complete dated market-cap/universe/total-return-index panel has passed verification.")),

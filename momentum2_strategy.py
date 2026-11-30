@@ -107,7 +107,8 @@ def metrics(bars, splits, dividends, as_of, benchmark=None):
         if all(finite(row.get(k)) and row[k] > 0 for k in ("high", "low")):
             ratio = math.prod(s["split_to"]/s["split_from"] for s in splits if s["execution_date"] == row["date"])
             previous = rows[i-1]["close"]/ratio
-            ranges.append(max(row["high"]-row["low"], abs(row["high"]-previous), abs(row["low"]-previous)))
+            subsequent=math.prod(s["split_to"]/s["split_from"] for s in splits if row["date"]<s["execution_date"]<=as_of)
+            ranges.append(max(row["high"]-row["low"], abs(row["high"]-previous), abs(row["low"]-previous))/subsequent)
     atr = statistics.fmean(ranges) if len(ranges) == 14 else None
     distance = RULES["atr_multiple"]*(atr if atr else statistics.stdev(ret[-21:])*close)
     if not finite(distance) or distance <= 0:

@@ -165,7 +165,7 @@ class OperationsTests(unittest.TestCase):
         def response(args,**kw):
             path=args[-1];paths.append(path)
             return json.dumps({'default_branch':'main'} if path=='repos/owner/repo' else {'state':'active','id':123})
-        with tempfile.TemporaryDirectory() as out,patch.dict(os.environ,env),patch('subprocess.check_output',side_effect=response):
+        with tempfile.TemporaryDirectory() as out,patch.dict(os.environ,env),patch('subprocess.check_output',side_effect=response),patch('best_v2_operations.Path.read_text',return_value='22 8,22 * * 1-5\n12,32,52 13-20 * * 1-5'):
             verify(out);proof=json.loads((Path(out)/'operations.json').read_text())
             self.assertTrue(proof['enabled']);self.assertEqual(proof['source_commit'],'commit');self.assertEqual(paths[0],'repos/owner/repo')
         with tempfile.TemporaryDirectory() as out,patch.dict(os.environ,env),patch('subprocess.check_output',return_value=json.dumps({'default_branch':'main','state':'disabled_manually','id':123})):
