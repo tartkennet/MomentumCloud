@@ -1,0 +1,26 @@
+name: Preserve private Momentum data before journal migration
+on:
+  push:
+    branches: [momentum2-risk-and-run-status]
+    paths: ['.github/workflows/momentum2_private_migration.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  stop_old_publication:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Stop the superseded publisher while its encrypted input cache is retained
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json,subprocess,os
+          repo=os.environ['GITHUB_REPOSITORY']
+          for status in ('in_progress','queued','pending','waiting'):
+              data=json.loads(subprocess.check_output(['gh','api','repos/'+repo+'/actions/runs?status='+status+'&per_page=100'],text=True))
+              for run in data['workflow_runs']:
+                  if run.get('path')!='.github/workflows/momentum2.yml' or run['head_sha']!='f1e4784a77f3c1ca6193d333bcdb805f565de327' or run['event']=='pull_request':continue
+                  result=subprocess.run(['gh','api','-X','POST','repos/'+repo+'/actions/runs/'+str(run['id'])+'/cancel'],capture_output=True,text=True)
+                  print('SUPERSEDED_PUBLIC_PUBLISHER_STOP',run['id'],result.returncode,flush=True)
+          PY
