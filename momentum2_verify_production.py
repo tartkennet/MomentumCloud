@@ -24,11 +24,16 @@ def owner_ci_access():
     return secret
 
 
+def matches_observation(report,run,attempt):
+    return report.get("journal_evidence",{}).get("record")==str(run)+"-"+str(attempt)
+
+
 def main():
     base="https://momentum-cloud.vercel.app"
     out=Path("momentum2_production_checks")
     out.mkdir(exist_ok=True)
     run=os.environ["GITHUB_RUN_ID"]
+    attempt=os.environ["GITHUB_RUN_ATTEMPT"]
     secret=owner_ci_access()
     headers={"cache-control":"no-cache","x-vercel-protection-bypass":secret}
     current=None
@@ -36,16 +41,16 @@ def main():
         response=requests.get(base+"/api/momentum2",params={"verification":str(time.time_ns())},timeout=(5,20),headers=headers,allow_redirects=False)
         if response.status_code==200:
             current=response.json()
-            if current.get("journal_evidence",{}).get("run")==run:
+            if matches_observation(current,run,attempt):
                 break
         time.sleep(20)
-    assert current and current.get("journal_evidence",{}).get("run")==run,"CURRENT_JOURNAL_NOT_DELIVERED"
+    assert current and matches_observation(current,run,attempt),"CURRENT_JOURNAL_NOT_DELIVERED"
     assert current["live_approved"] is False and current["broker_orders_enabled"] is False
     assert current["initial_sek"]==25000 and current["start_date"]=="2026-12-01"
     page=requests.get(base,timeout=(5,20),headers=headers,allow_redirects=False)
     assert page.status_code==200 and "/momentum2.js" in page.text
     results=dict(status="PASS",http_dashboard=page.status_code,http_api=200,run=run,
-                 cohort=current["version"],screening=current.get("screening"),paper_status=current["status"],
+                 cohort=current["version"],expected_record=run+"-"+attempt,screening=current.get("screening"),paper_status=current["status"],
                  verified_fills={m:len(a.get("trades",[])) for m,a in current["accounts"].items()},
                  first_execution_session="2026-12-01",execution_verified=False,
                  reason=current.get("source_capabilities",{}).get("intraday"))
