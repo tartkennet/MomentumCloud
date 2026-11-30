@@ -1,6 +1,8 @@
 import copy
 import math
 import unittest
+import tempfile
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,6 +27,20 @@ def rows():
 
 
 class SignalTests(unittest.TestCase):
+    def test_expired_share_metadata_fetches_a_new_dated_profile(self):
+        from momentum2_data import Market
+        from momentum_core_data import atomic_json
+        with tempfile.TemporaryDirectory() as root:
+            market=Market(root,datetime(2026,11,30,18,tzinfo=timezone.utc))
+            market.day="2026-11-27"
+            atomic_json(Path(root)/"momentum2-profiles"/"2026-11-01"/"TEST.json",
+                dict(price_as_of="2026-11-01",shares_as_of="2026-11-01",weighted_shares_outstanding=1))
+            market.client=SimpleNamespace(get=lambda path,params:dict(results=dict(
+                ticker="TEST",cik="1",type="CS",market_cap=500000000,weighted_shares_outstanding=10000000)))
+            profile=market.profile(dict(ticker="TEST",cik="1"))
+            self.assertEqual(profile["shares_as_of"],"2026-11-27")
+            self.assertEqual(profile["market_cap"],500000000)
+
     def test_exact_weights_and_young_ipo_normalization(self):
         young=bars(70)
         m=metrics(young,[],[],young[-1]["date"])

@@ -222,6 +222,8 @@ class Market:
             # with a newly dated close and an explicit estimate label.
             prior = sorted((self.root/"momentum2-profiles").glob("*/"+ticker+".json"))
             old = read_json(prior[-1]) if prior else None
+            if old and not 0<=(datetime.fromisoformat(self.day)-datetime.fromisoformat(old.get("shares_as_of",old["price_as_of"]))).days<=7:
+                old = None
             if old and 0<=(datetime.fromisoformat(self.day)-datetime.fromisoformat(old.get("shares_as_of",old["price_as_of"]))).days<=7:
                 result = dict(old)
                 shares = result.get("weighted_shares_outstanding")
