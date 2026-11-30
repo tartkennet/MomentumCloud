@@ -160,6 +160,14 @@ class SignalTests(unittest.TestCase):
             env=dict(os.environ,MOMENTUM2_REPORT_PRIVATE_KEY=private))
         self.assertEqual(json.loads(answer),value)
 
+    def test_production_verification_rejects_an_older_retry_of_the_same_run(self):
+        from momentum2_verify_production import matches_observation
+        report={"journal_evidence":{"run":"123","record":"123-1"}}
+        self.assertTrue(matches_observation(report,"123","1"))
+        self.assertFalse(matches_observation(report,"123","2"))
+        self.assertFalse(matches_observation(report,"999","1"))
+        self.assertFalse(matches_observation({"journal_evidence":{"run":"123"}},"123","1"))
+
     def test_exact_weights_and_young_ipo_normalization(self):
         young=bars(70)
         m=metrics(young,[],[],young[-1]["date"])
