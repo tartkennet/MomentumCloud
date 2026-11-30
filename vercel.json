@@ -9,7 +9,8 @@
       "quality-observed-snapshots": false,
       "best-observed-snapshots": false,
       "best-v2-observed-snapshots": false,
-      "best-v2-user-snapshots": false
+      "best-v2-user-snapshots": false,
+      "momentum2-observed-snapshots": false
     }
   }
 }

@@ -1,9 +1,7 @@
 name: Quality historical original-file reconstruction
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths: ['collect_quality_history.py','historical_quality_*.py','replay_quality_history.py','.github/workflows/quality_history.yml']
 permissions:
   contents: write
   actions: read

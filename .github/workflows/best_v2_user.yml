@@ -1,5 +1,6 @@
 name: BEST v2 unified user paper account
 run-name: BEST v2 ${{ inputs.request_id || github.event_name }}
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
     inputs:
@@ -19,19 +20,6 @@ on:
         description: 'Reverify the close through the actual dispatcher (manual validation)'
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths: ['best_v2_user*.py','audit_best_v2_user.py','data/best-v2-user-start.json','.github/workflows/best_v2_user.yml','verify_best_v2_production.py','api/best-v2.js','public/best-v2*','public/index.html','requirements.txt']
-  pull_request:
-    paths: ['best_v2_user*.py','audit_best_v2_user.py','data/best-v2-user-start.json','.github/workflows/best_v2_user.yml','tests/test_best_v2_user.py']
-  schedule:
-    - cron: '12,32,52 13-20 * * 1-5'
-    - cron: '20 20,21 * * 1-5'
-    # Extra post-close retries: GitHub scheduled events can be delayed or skipped.
-    # 21:40 UTC is 22:40 CET / 23:40 CEST; repeated until prices settle.
-    - cron: '25,35,40,50 21 * * 1-5'
-    - cron: '0,20,40 22 * * 1-5'
-    - cron: '22 8 * * 1-5'
 permissions:
   contents: write
   actions: read

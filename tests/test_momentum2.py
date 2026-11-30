@@ -1,0 +1,157 @@
+import copy
+import math
+import unittest
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from momentum2_strategy import INITIAL_SEK, START, WEIGHTS, metrics, rank, total_return, quantities, select, regime, costs
+from momentum2_data import DataBlocked, calendar, validate_quote
+from momentum2_portfolio import initialize, audit, commit, execute, statistics_for
+from momentum2_replay import replay_verified_panels
+
+
+def bars(count=270, growth=.002):
+    start=datetime(2025,1,1)
+    return [dict(date=(start+timedelta(days=i)).date().isoformat(),open=20*(1+growth)**i,
+                 close=20*(1+growth)**i,volume=200000,high=21*(1+growth)**i,low=19*(1+growth)**i)
+            for i in range(count)]
+
+
+def rows():
+    return [dict(ticker="T"+str(i),cik=str(i),sector="Sector "+str(i//3),price=20.,
+                 r21=.05+i*.001,r63=.1+i*.001,r126=.2+i*.001,r252=.3+i*.001,
+                 r126_skip21=.1+i*.001,r252_skip21=.2+i*.001) for i in range(14)]
+
+
+class SignalTests(unittest.TestCase):
+    def test_exact_weights_and_young_ipo_normalization(self):
+        young=bars(70)
+        m=metrics(young,[],[],young[-1]["date"])
+        r=rank([dict(ticker="Y",**m)],"A")[0]
+        self.assertEqual(r["normalized_weights"],{"r21":.25/.60,"r63":.35/.60})
+        self.assertIsNone(m["r252"])
+        self.assertEqual(WEIGHTS["B"]["r21"],.4)
+        self.assertEqual(WEIGHTS["C"],{"r126_skip21":.5,"r252_skip21":.5})
+        with self.assertRaises(ValueError):
+            metrics(young[:63],[],[],young[-1]["date"])
+
+    def test_split_and_dividend_total_return_never_use_future_events(self):
+        history=[dict(date="2026-01-01",close=100),dict(date="2026-01-02",close=49),dict(date="2026-01-03",close=50)]
+        splits=[dict(execution_date="2026-01-02",split_from=1,split_to=2)]
+        dividends=[dict(ex_dividend_date="2026-01-02",cash_amount=1,currency="USD"),
+                   dict(ex_dividend_date="2026-01-03",cash_amount=100,currency="USD")]
+        _,tr=total_return(history,splits,dividends,"2026-01-02")
+        self.assertEqual(tr,[1,1])
+        _,without=total_return(history,splits,[],"2026-01-02")
+        self.assertAlmostEqual(without[-1],.98)
+
+    def test_percentiles_use_the_full_passed_universe_and_ties_are_stable(self):
+        ranked=rank(rows(),"A")
+        self.assertEqual(len(ranked),14)
+        self.assertEqual(ranked[0]["ticker"],"T13")
+        self.assertAlmostEqual(ranked[0]["score"],100*13.5/14)
+        tied=rank([dict(r,ticker=str(i),r21=0,r63=0,r126=0,r252=0) for i,r in enumerate(rows())],"A")
+        self.assertTrue(all(r["score"]==50 for r in tied))
+        self.assertIsNone(rank([dict(ticker="Y",r126_skip21=None,r252_skip21=None)],"C")[0]["score"])
+
+    def test_rank_buffer_retains_winners_and_whole_lot_budget_never_borrows(self):
+        ranked=rank(rows(),"A")
+        chosen,skips=select(ranked,{"T0":{}},2500,1.)
+        self.assertIn("T0",[r["ticker"] for r in chosen])
+        self.assertEqual(len(chosen),10)
+        q,reserved=quantities(chosen,2500,1.)
+        self.assertTrue(all(type(x) is int and x>=1 for x in q.values()))
+        self.assertLessEqual(reserved,2500)
+        self.assertGreater(reserved,2000)
+        for t,amount in q.items():
+            self.assertLessEqual(amount*20.6,500)
+        few,_=select([dict(r,price=600) for r in ranked],{},2500,1.)
+        self.assertFalse(few)
+
+    def test_gradual_regime_never_liquidates_on_one_bad_close(self):
+        line=[100+i*.2 for i in range(260)]
+        self.assertEqual(regime(line,1.)[0],1.)
+        line[-1]=50
+        self.assertEqual(regime(line,1.)[0],1.)
+        falling=[150-i*.2 for i in range(260)]
+        self.assertAlmostEqual(regime(falling,1.)[0],.85)
+        self.assertAlmostEqual(regime(falling,.85)[0],.70)
+
+
+class CalendarAndExecutionTests(unittest.TestCase):
+    def test_start_date_dst_and_half_day(self):
+        c=calendar(datetime.fromisoformat("2026-12-01T14:47:00+00:00"))
+        self.assertTrue(c["trading"])
+        self.assertEqual(c["regular_open"],"2026-12-01T14:30:00+00:00")
+        half=calendar(datetime.fromisoformat("2026-11-27T18:05:00+00:00"))
+        self.assertFalse(half["trading"])
+        self.assertEqual(half["regular_close"],"2026-11-27T18:00:00+00:00")
+        summer=calendar(datetime.fromisoformat("2027-07-06T14:00:00+00:00"))
+        self.assertEqual(summer["regular_open"],"2027-07-06T13:30:00+00:00")
+
+    def test_quote_rejects_stale_predecision_and_afterhours_prices(self):
+        now=datetime.fromisoformat("2026-12-01T15:00:00+00:00")
+        c=calendar(now)
+        good=dict(price=20,as_of="2026-12-01T14:55:00+00:00")
+        self.assertEqual(validate_quote(good,now,"2026-11-30T22:00:00+00:00",c)["delay_seconds"],300)
+        for quote in (dict(good,as_of="2026-12-01T14:35:00+00:00"),dict(good,as_of="2026-11-30T15:00:00+00:00"),
+                      dict(good,as_of="2026-12-01T15:01:00+00:00")):
+            with self.assertRaises(DataBlocked):
+                validate_quote(quote,now,"2026-11-30T22:00:00+00:00",c)
+        with self.assertRaises(DataBlocked):
+            validate_quote(good,now,"2026-12-01T14:56:00+00:00",c)
+
+    def test_three_accounts_fill_after_start_and_retries_are_idempotent(self):
+        planned=datetime.fromisoformat("2026-11-30T22:00:00+00:00")
+        state=initialize(planned)
+        fx=dict(usdsek=10.,date="2026-11-30",source="TEST")
+        for model,account in state["accounts"].items():
+            commit(account,rank(rows(),model),INITIAL_SEK,fx,"2026-11-30",planned,"INITIAL")
+        when=datetime.fromisoformat("2026-12-01T15:00:00+00:00")
+        market=SimpleNamespace(cal=calendar(when),client=None)
+        calls=[]
+        def quote(client,ticker,now,committed,c):
+            calls.append(ticker)
+            return dict(price=20.,as_of="2026-12-01T14:55:00+00:00",source="TEST",mode="TEST",
+                        delay_seconds=300,observed_at=now.isoformat())
+        with patch("momentum2_portfolio.datetime") as clock:
+            clock.now.return_value=when
+            clock.fromisoformat=datetime.fromisoformat
+            for account in state["accounts"].values():
+                execute(account,market,fx,when,quote_fn=quote)
+                before=len(account["trades"])
+                execute(account,market,fx,when,quote_fn=quote)
+                self.assertEqual(len(account["trades"]),before)
+                self.assertEqual(len(account["holdings"]),10)
+                self.assertGreaterEqual(account["cash_sek"],0)
+        self.assertEqual(audit(state)["status"],"PASS")
+        self.assertIsNot(state["accounts"]["A"]["holdings"],state["accounts"]["B"]["holdings"])
+        tampered=copy.deepcopy(state)
+        tampered["accounts"]["A"]["cash_sek"]+=1
+        with self.assertRaises(ValueError):
+            audit(tampered)
+
+    def test_blocked_quote_does_not_create_any_fill(self):
+        when=datetime.fromisoformat("2026-12-01T15:00:00+00:00")
+        s=initialize(when)
+        a=s["accounts"]["A"]
+        fx=dict(usdsek=10.,date="2026-11-30",source="TEST")
+        commit(a,rank(rows(),"A"),INITIAL_SEK,fx,"2026-11-30",
+               datetime.fromisoformat("2026-11-30T22:00:00+00:00"),"INITIAL")
+        def missing(*args):
+            raise DataBlocked("MASSIVE_HTTP_403")
+        execute(a,SimpleNamespace(client=None,cal=calendar(when)),fx,when,quote_fn=missing)
+        self.assertEqual(a["cash_sek"],25000)
+        self.assertFalse(a["holdings"])
+        self.assertFalse(a["trades"])
+        self.assertIsNone(statistics_for(a)["sharpe"])
+        self.assertEqual(a["attempts"][-1]["status"],"PARTIAL")
+
+    def test_backtest_rejects_current_metadata_as_historical_evidence(self):
+        with self.assertRaises(ValueError):
+            replay_verified_panels([dict(certified=True,dated_universe=True)],lambda *args,**kwargs:None)
+
+
+if __name__=="__main__":
+    unittest.main()

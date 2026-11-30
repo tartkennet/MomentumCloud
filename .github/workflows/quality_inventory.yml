@@ -1,9 +1,7 @@
 name: Quality and Earnings data inventory
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths: ['quality_inventory.py', '.github/workflows/quality_inventory.yml']
 permissions:
   # Draft release download requires repository push scope; original releases
   # are strictly read-only. Results use a NEW unique draft tag.

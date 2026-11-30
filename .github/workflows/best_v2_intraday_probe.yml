@@ -1,8 +1,7 @@
 name: BEST v2 read-only intraday entitlement probe
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
-  pull_request:
-    paths: ['best_v2_intraday_probe.py','.github/workflows/best_v2_intraday_probe.yml']
 permissions:
   contents: read
 jobs:

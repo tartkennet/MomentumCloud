@@ -1,8 +1,5 @@
 name: Momentum 2 data and archive preflight
 on:
-  push:
-    branches: [momentumcloud-2-20261201]
-    paths: ['.github/workflows/momentum2_probe.yml']
   workflow_dispatch:
 permissions:
   contents: write

@@ -1,7 +1,7 @@
 name: BEST foreign material source capability
+# Archived automatic strategy. Manual reproduction remains available.
 on:
-  pull_request:
-    paths: ['tools/probe_best_foreign.py','best_v2_mirrors.py','data/filing_mirrors.json','data/foreign_original_candidates.json','.github/workflows/best_foreign_source_probe.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

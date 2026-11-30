@@ -1,0 +1,43 @@
+:root { --m2-border: #dbdcd5; --m2-blue:#387da0; --m2-green:#548b71; --m2-gold:#b77c38; }
+main { max-width: 1440px; }
+[data-panel][hidden] { display:none !important; }
+.card { margin-block: 1.15rem; min-width:0; }
+.status-card .badge { white-space: normal; }
+.summary-grid, .model-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:1rem; }
+.summary-grid .card, .model-grid .card { margin:0; }
+.stat-number { display:block; font-size:clamp(1.3rem,2.5vw,2rem); font-weight:700; overflow-wrap:anywhere; }
+.caption, #freshness { overflow-wrap:anywhere; }
+.model-grid h2 { font-size:1.2rem; }
+.model-grid dl, .facts { display:grid; gap:.7rem; }
+.facts div { min-width:0; }
+.facts dd, .model-grid dd { margin:0; font-weight:650; overflow-wrap:anywhere; }
+.table-wrap { overflow-x:auto; max-width:100%; }
+table { width:100%; border-collapse:collapse; font-size:.88rem; }
+th,td { text-align:left; padding:.7rem .6rem; border-bottom:1px solid var(--m2-border); white-space:nowrap; }
+td small { display:block; max-width:16rem; white-space:normal; overflow-wrap:anywhere; }
+.controls, #capital-form { display:flex; flex-wrap:wrap; gap:.9rem; align-items:end; margin-bottom:1rem; }
+label { display:grid; gap:.3rem; min-width:0; }
+input,select { font:inherit; border:1px solid var(--m2-border); border-radius:8px; padding:.6rem; color:inherit; background:transparent; min-width:0; max-width:100%; }
+button { cursor:pointer; font:inherit; }
+#capital-preview { margin-top:1rem; }
+#chart svg { width:100%; height:auto; display:block; }
+.chart { min-height:100px; }
+.legend { display:flex; flex-wrap:wrap; gap:1rem; font-size:.85rem; }
+.legend span { border-left:5px solid var(--color); padding-left:.4rem; }
+.m2-warning { border-left:4px solid var(--m2-gold); padding-left:.8rem; }
+nav a[aria-current=page] { font-weight:750; }
+#error { color:#a84730; overflow-wrap:anywhere; }
+@media (max-width:760px) {
+  .sidebar nav { display:flex; overflow-x:auto; gap:1rem; }
+  .sidebar nav a { white-space:nowrap; }
+  .sidebar-foot,.sidebar-label { display:none; }
+  .sidebar { position:static; width:100%; padding:1rem; }
+  .app-shell { margin-left:0; width:100%; }
+  main { padding:1rem; }
+  .model-grid,.summary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stat-number { font-size:1.35rem; }
+}
+@media (max-width:360px) {
+  .model-grid { grid-template-columns:1fr; }
+  .card { padding:1rem; }
+}

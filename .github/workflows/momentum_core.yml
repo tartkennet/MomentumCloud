@@ -1,43 +1,8 @@
 name: Momentum Core candidate
 
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - "momentum_core*.py"
-      - "run_momentum_core.py"
-      - "backtest_momentum_v3.py"
-      - "momentum_master_v3.py"
-      - "momentum_strategy.py"
-      - "momentum_config.py"
-      - "requirements.txt"
-      - "archive_momentum_inputs.py"
-      - "cache_momentum_inputs.py"
-      - "audit_momentum_core.py"
-      - "docs/validation_archive_recipient.pem"
-      - "tests/test_momentum_core.py"
-      - "docs/MOMENTUM_CORE_PROTOCOL.md"
-      - ".github/workflows/momentum_core.yml"
-  push:
-    branches: [main]
-    paths:
-      - "momentum_core*.py"
-      - "run_momentum_core.py"
-      - "backtest_momentum_v3.py"
-      - "momentum_master_v3.py"
-      - "momentum_strategy.py"
-      - "momentum_config.py"
-      - "requirements.txt"
-      - "archive_momentum_inputs.py"
-      - "cache_momentum_inputs.py"
-      - "audit_momentum_core.py"
-      - "docs/validation_archive_recipient.pem"
-      - "docs/MOMENTUM_CORE_PROTOCOL.md"
-      - ".github/workflows/momentum_core.yml"
-  schedule:
-    - cron: "20 0,3,6,9 * * 2-6"
-
 permissions:
   contents: write
   actions: write
