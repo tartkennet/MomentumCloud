@@ -57,6 +57,26 @@ class SignalTests(unittest.TestCase):
         apply_events(account,market,dict(usdsek=10,date="2026-12-02"),now)
         self.assertEqual(account["receivables"][0]["amount_usd"],1)
 
+    def test_sector_drift_is_reduced_even_when_each_winner_is_below_position_limit(self):
+        now=datetime(2026,12,2,16,tzinfo=timezone.utc)
+        account=initialize(now)["accounts"]["A"]
+        for n in (9,10,11):
+            account["holdings"]["T"+str(n)]=dict(quantity=10,sector="Sector 3",cik=str(n))
+        proposal=commit(account,rank(rows(),"A"),10000,dict(usdsek=10,date="2026-12-01"),
+                        "2026-12-01",now,"MONTHLY_REBALANCE")
+        sells={o["ticker"]:o["quantity"] for o in proposal["orders"] if o["side"]=="SELL"}
+        self.assertEqual(set(sells),{"T9","T10","T11"})
+        remaining=sum((10-sells[t])*20*10 for t in sells)
+        self.assertLessEqual(remaining,4000)
+
+    def test_rebalance_dates_use_real_exchange_sessions(self):
+        from momentum2 import next_rebalance
+        now=datetime(2026,11,30,22,tzinfo=timezone.utc)
+        account=initialize(now)["accounts"]["A"]
+        self.assertEqual(next_rebalance(account,calendar(now),now),"2026-12-01")
+        account["decision_month"]="2026-12"
+        self.assertEqual(next_rebalance(account,calendar(now),now),"2027-01-04")
+
     def test_exact_weights_and_young_ipo_normalization(self):
         young=bars(70)
         m=metrics(young,[],[],young[-1]["date"])

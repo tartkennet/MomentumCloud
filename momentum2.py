@@ -145,6 +145,14 @@ def evaluate(state,rows,excluded,day,now,rankings):
         parameter_changes_automatic=False,scope="Observed diagnostics only. No hindsight-selected parameter updates.")
 
 
+def next_rebalance(account,cal,now):
+    month=max(START[:7],now.astimezone(NY).strftime("%Y-%m"))
+    if account["decision_month"]==month:
+        first=datetime.fromisoformat(month+"-01")+timedelta(days=32)
+        month=first.strftime("%Y-%m")
+    return next((d for d in cal["trading_days"] if d.startswith(month)),None)
+
+
 def report_for(state,screening,rankings,exclusions,market,fx,now,independent,errors=()):
     prices = {t:b[1] for t,b in market.bars_by_day[market.day].items() if b and finite(b[1])}
     accounts = {}
@@ -171,7 +179,8 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
             **values,valuation_pending=pending_valuation,positions=positions,trades=account["trades"],statistics=account_stats,curve=account["equity"],
             pending=account["pending"],last_attempt=account["attempts"][-1] if account["attempts"] else None,
             exposure_target=account["exposure"],cash_pct=100*account["cash_sek"]/values["nav_sek"] if values["nav_sek"] else None,
-            next_rebalance="FIRST_REGULAR_SESSION_EACH_MONTH",
+            next_rebalance=next_rebalance(account,market.cal,now),
+            rebalance_rule="FIRST_REGULAR_SESSION_EACH_MONTH",regime_reason=account.get("regime_reason"),
             cash_reason="PRESTART" if now.astimezone(NY).date().isoformat()<START else
                 "EXECUTION_DATA_BLOCKED" if account["attempts"] and account["attempts"][-1].get("errors") else
                 "SCREENING_DATA_INCOMPLETE" if errors else
@@ -311,6 +320,8 @@ def run(args):
         failed_state["previous_state_sha256"] = digest(old) if old else None
         atomic_json(out/"state.json",failed_state)
         print("MOMENTUM2_DATA_BLOCKED",code,flush=True)
+        if not isinstance(exc,(DataBlocked,ValueError)):
+            raise
 
 
 if __name__=="__main__":

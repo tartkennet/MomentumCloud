@@ -112,3 +112,5 @@ No parameter is automatically changed based on these diagnostics.
 Trend-start diagnostics use the start of the current run of closes above SMA50
 with positive21-session return. Left-censored starts are explicitly labelled.
 Identification and exclusion dates come from immutable stored screens.
+
+Deployment pushes perform a short, fail-closed journal refresh. Scheduled runs retain the 2,100-second resumable collection budget. Sector concentration above the registered 40% limit is also reduced when a rebalance is constructed, even if each individual holding remains below 25%. Unclassified data and an incomplete reference scan never become certified full-universe ranks.

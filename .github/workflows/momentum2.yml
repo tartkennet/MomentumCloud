@@ -122,7 +122,7 @@ jobs:
       - name: Screen the dated full US universe and process all three paper portfolios
         run: |
           budget=2100
-          if test "$GITHUB_REF" != refs/heads/main; then budget=150; fi
+          if test "$GITHUB_EVENT_NAME" = push || test "$GITHUB_REF" != refs/heads/main; then budget=150; fi
           python momentum2.py --cache .momentum2_market_cache --previous momentum2_previous --output momentum2_output --budget "$budget"
           python momentum2_replay.py --cache .momentum2_market_cache --output momentum2_output/backtest.json
       - name: Preserve incremental raw inputs after success or source failure

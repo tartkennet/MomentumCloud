@@ -124,6 +124,10 @@ def commit(account, ranked, nav, fx, day, now, reason, forced=(), protective_onl
     lookup = {r["ticker"]:r for r in targets}
     orders = []
     monthly = account["decision_month"]!=month
+    sector_values=defaultdict(float)
+    for ticker,holding in account["holdings"].items():
+        if ticker in lookup:
+            sector_values[holding["sector"]]+=holding["quantity"]*lookup[ticker]["price"]*fx["usdsek"]
     for ticker,holding in account["holdings"].items():
         quantity = math.floor(holding["quantity"]+1e-8)
         row = lookup.get(ticker)
@@ -131,7 +135,8 @@ def commit(account, ranked, nav, fx, day, now, reason, forced=(), protective_onl
             desired = 0
         elif trim_ratio<1:
             desired = max(1,math.ceil(quantity*trim_ratio))
-        elif row and holding["quantity"]*row["price"]*fx["usdsek"]>nav*.25:
+        elif row and (holding["quantity"]*row["price"]*fx["usdsek"]>nav*.25 or
+                      sector_values[holding["sector"]]>nav*RULES["max_sector_weight"]):
             desired = min(quantity,amounts.get(ticker,quantity))
         else:
             # Small rank/weight drift does not force the sale of winners.
