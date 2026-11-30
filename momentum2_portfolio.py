@@ -116,10 +116,10 @@ def value(account, prices, fx):
     return dict(nav_sek=account["cash_sek"]+stock+claims,stock_sek=stock,claims_sek=claims,cash_sek=account["cash_sek"])
 
 
-def commit(account, ranked, nav, fx, day, now, reason, forced=()):
+def commit(account, ranked, nav, fx, day, now, reason, forced=(), protective_only=False, trim_ratio=1.):
     month = max(START[:7],now.astimezone(NY).strftime("%Y-%m"))
     cooldown = {ticker for ticker,until in account["cooldown"].items() if until>=day}
-    targets, skipped = select(ranked,account["holdings"],nav/fx["usdsek"],account["exposure"],cooldown|set(forced))
+    targets, skipped = select(ranked,account["holdings"],nav/fx["usdsek"],account["exposure"],cooldown|set(forced)) if not protective_only else ([],[])
     amounts,reserve = quantities(targets,nav/fx["usdsek"],account["exposure"])
     lookup = {r["ticker"]:r for r in targets}
     orders = []
@@ -127,9 +127,11 @@ def commit(account, ranked, nav, fx, day, now, reason, forced=()):
     for ticker,holding in account["holdings"].items():
         quantity = math.floor(holding["quantity"]+1e-8)
         row = lookup.get(ticker)
-        if ticker in forced or not row:
+        if ticker in forced or (not row and not protective_only):
             desired = 0
-        elif holding["quantity"]*row["price"]*fx["usdsek"]>nav*.25:
+        elif trim_ratio<1:
+            desired = max(1,math.ceil(quantity*trim_ratio))
+        elif row and holding["quantity"]*row["price"]*fx["usdsek"]>nav*.25:
             desired = min(quantity,amounts.get(ticker,quantity))
         else:
             # Small rank/weight drift does not force the sale of winners.
@@ -218,7 +220,9 @@ def execute(account, market, fx, now, quote_fn=execution_quote):
                 pending.append(order)
                 continue
             account["cash_sek"] += notional*rate-fees
+            original=holding["quantity"]
             holding["quantity"] -= quantity
+            holding["cost_sek"] *= holding["quantity"]/original
             if holding["quantity"]<1e-8:
                 del account["holdings"][ticker]
         else:
@@ -252,7 +256,11 @@ def mark(account, day, prices, fx, now):
     if any(t["session"]>day for t in account["trades"]) or any(e.get("effective","")>day for e in account["events"]):
         return
     valuation = value(account,prices,fx["usdsek"])
-    account["equity"].append(dict(date=day,observed_at=now.isoformat(),fx=fx["usdsek"],fx_date=fx["date"],
+    from momentum2_data import calendar
+    sessions=calendar(now)["sessions"]
+    previous=account["equity"][-1]["date"] if account["equity"] else None
+    gap=sum((previous<d<=day) if previous else (START<=d<=day) for d in sessions)>1
+    account["equity"].append(dict(date=day,gap_before=gap,observed_at=now.isoformat(),fx=fx["usdsek"],fx_date=fx["date"],
         **valuation,fees_sek=sum(t["fees_sek"] for t in account["trades"]),
         invested_pct=100*valuation["stock_sek"]/valuation["nav_sek"]))
 
@@ -272,17 +280,18 @@ def statistics_for(account):
     navs = [INITIAL_SEK]+[r["nav_sek"] for r in equity]
     returns = [b/a-1 for a,b in zip(navs,navs[1:])]
     result["total_return_pct"] = 100*(navs[-1]/INITIAL_SEK-1)
-    result["daily_return_pct"] = returns[-1]*100
-    result["daily_change_sek"] = navs[-1]-navs[-2]
+    contiguous=not any(r.get("gap_before") for r in equity)
+    result["daily_return_pct"] = returns[-1]*100 if not equity[-1].get("gap_before") else None
+    result["daily_change_sek"] = navs[-1]-navs[-2] if not equity[-1].get("gap_before") else None
     for label,count in (("weekly_return_pct",5),("monthly_return_pct",21),("year_return_pct",252)):
-        if len(returns)>=count:
+        if len(returns)>=count and not any(r.get("gap_before") for r in equity[-count:]):
             result[label] = 100*(navs[-1]/navs[-1-count]-1)
     peak,drawdown = INITIAL_SEK,0.
     for nav in navs:
         peak = max(peak,nav)
         drawdown = min(drawdown,nav/peak-1)
     result["max_drawdown_pct"] = 100*drawdown
-    if len(returns)>=20:
+    if len(returns)>=20 and contiguous:
         sigma = statistics.stdev(returns)
         downside = math.sqrt(sum(min(r,0.)**2 for r in returns)/len(returns))
         result["volatility_pct"] = sigma*math.sqrt(252)*100
@@ -290,12 +299,18 @@ def statistics_for(account):
         result["sortino"] = statistics.fmean(returns)/downside*math.sqrt(252) if downside else None
     else:
         result["sample_warning"] = "At least 20 observed daily returns required for risk ratios"
-    if len(returns)>=252:
+    if len(returns)>=252 and contiguous:
         result["annualized_return_pct"] = 100*((navs[-1]/INITIAL_SEK)**(252/len(returns))-1)
     lots = defaultdict(list)
     pnl = []
-    for trade in trades:
+    lot_records=[dict(t,kind="TRADE") for t in trades]+[e for e in account["events"] if e["kind"]=="SPLIT"]
+    for trade in sorted(lot_records,key=lambda r:(r["recorded_at"],r.get("sequence",0))):
         ticker = trade["ticker"]
+        if trade["kind"]=="SPLIT":
+            for lot in lots[ticker]:
+                lot[0]*=trade["ratio"]
+                lot[1]/=trade["ratio"]
+            continue
         if trade["side"]=="BUY":
             lots[ticker].append([trade["quantity"],(trade["notional_sek"]+trade["fees_sek"])/trade["quantity"]])
         else:
@@ -314,7 +329,6 @@ def statistics_for(account):
         result.update(closed_lots=len(pnl),winning_trades_pct=100*len(wins)/len(pnl),
                       average_win_sek=statistics.fmean(wins) if wins else None,
                       average_loss_sek=statistics.fmean(losses) if losses else None)
-    if any(e["kind"]=="SPLIT" for e in account["events"]):
-        result.update(winning_trades_pct=None,average_win_sek=None,average_loss_sek=None,
-                      sample_warning="FIFO split-adjusted lot review required")
+    if not contiguous:
+        result.update(sample_warning="Missing observed sessions prevent contiguous daily risk ratios.")
     return result

@@ -50,3 +50,11 @@ nav a[aria-current=page] { font-weight:750; }
   .controls > label { flex:1 1 100%; }
   .controls select, .controls input { width:100%; }
 }
+
+.app-shell > header::before { content:none; }
+.app-shell > header > span { min-width:0; overflow-wrap:anywhere; }
+.card { background:var(--paper); border-radius:22px; padding:24px; box-shadow:var(--shadow); }
+@media (max-width:760px) {
+  .card { padding:18px; }
+  .app-shell > header { gap:12px; }
+}

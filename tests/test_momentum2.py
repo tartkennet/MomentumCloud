@@ -148,6 +148,23 @@ class CalendarAndExecutionTests(unittest.TestCase):
         self.assertIsNone(statistics_for(a)["sharpe"])
         self.assertEqual(a["attempts"][-1]["status"],"PARTIAL")
 
+    def test_missing_valuation_sessions_do_not_become_daily_return_or_sharpe(self):
+        account=initialize(datetime.fromisoformat("2026-12-01T14:00:00+00:00"))["accounts"]["A"]
+        account["equity"]=[dict(date="2026-12-03",nav_sek=26000,gap_before=True)]
+        summary=statistics_for(account)
+        self.assertAlmostEqual(summary["total_return_pct"],4.)
+        self.assertIsNone(summary["daily_return_pct"])
+        self.assertIsNone(summary["sharpe"])
+        self.assertIsNone(summary["weekly_return_pct"])
+
+    def test_protective_exit_can_be_planned_without_a_new_complete_universe(self):
+        now=datetime.fromisoformat("2026-12-02T15:00:00+00:00")
+        account=initialize(now)["accounts"]["A"]
+        account["holdings"]={"HELD":dict(quantity=3,cost_sek=600,peak=20,cost_usd_per_share=20)}
+        proposal=commit(account,[],25000,dict(usdsek=10,date="2026-12-01"),"2026-12-01",now,
+                        "RISK_EXIT",{"HELD":"VOLATILITY_ATR"},protective_only=True)
+        self.assertEqual(proposal["orders"],[dict(ticker="HELD",side="SELL",quantity=3,reason="VOLATILITY_ATR",score=None)])
+
     def test_backtest_rejects_current_metadata_as_historical_evidence(self):
         with self.assertRaises(ValueError):
             replay_verified_panels([dict(certified=True,dated_universe=True)],lambda *args,**kwargs:None)

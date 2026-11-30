@@ -33,8 +33,8 @@ def main():
                     page.locator("#"+name).wait_for(state="visible")
                     if not page.evaluate("document.documentElement.scrollWidth<=innerWidth"):
                         page.screenshot(path=str(out/("overflow-"+str(width)+"-"+name+".png")),full_page=True)
-                        offenders=page.evaluate("[...document.querySelectorAll('main *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1&&!e.closest('[hidden]')).map(e=>({tag:e.tagName,id:e.id,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})).slice(0,12)")
-                        print("OVERFLOW",width,name,json.dumps(offenders),flush=True)
+                        offenders=page.evaluate("[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1&&!e.closest('[hidden]')).map(e=>({tag:e.tagName,id:e.id,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})).slice(0,12)")
+                        print("OVERFLOW",width,name,page.evaluate("({inner:innerWidth,scroll:document.documentElement.scrollWidth,x:scrollX})"),json.dumps(offenders),flush=True)
                         raise AssertionError((width,name))
                 page.locator("nav [data-tab=models]").click()
                 page.locator("#capital").fill("1000")

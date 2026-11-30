@@ -196,7 +196,9 @@ def run(args):
         data_ready = coverage["complete"] and coverage["profile_coverage"]>=.90
         date = now.astimezone(NY).date().isoformat()
         for model,account in state["accounts"].items():
-            exposure,regime_reason = regime(benchmark,account["exposure"])
+            prior_exposure=account["exposure"]
+            exposure,regime_reason = regime(benchmark,prior_exposure)
+            trim_ratio=exposure/prior_exposure if exposure<prior_exposure else 1.
             account["exposure"] = exposure
             account["regime_reason"] = regime_reason
             if date>=START:
@@ -205,12 +207,19 @@ def run(args):
                 if account.get("pending") and account["pending"]["signal_date"]<market.day:
                     account["attempts"].append(dict(at=now.isoformat(),status="REPLACED_BY_NEW_CLOSE",decision=account["pending"]["id"]))
                     account["pending"] = None
-                if data_ready:
+                if data_ready or (account.get("pending") and all(o["side"]=="SELL" for o in account["pending"]["orders"])):
                     execute(account,market,fx,now)
                 forced = {}
                 for ticker,holding in account["holdings"].items():
                     row = ranked_lookup.get(ticker)
-                    if row and market.day>=holding["first_session"]:
+                    if not row:
+                        try:
+                            row=metrics(market.history(ticker),[s for s in market.splits if s["ticker"]==ticker],
+                                [d for d in market.dividends if d["ticker"]==ticker],market.day,benchmark)
+                        except ValueError:
+                            row=None
+                    split_after_close=any(s["ticker"]==ticker and market.day<s["execution_date"]<=date for s in market.splits)
+                    if row and market.day>=holding["first_session"] and not split_after_close:
                         holding["peak"] = max(holding["peak"],row["price"])
                         holding["exit_level"] = max(0.,holding["peak"]-row["exit_distance"])
                         if row["price"]<holding["exit_level"]:
@@ -221,9 +230,14 @@ def run(args):
                 nav = value(account,prices,fx["usdsek"])["nav_sek"]
                 monthly = account["decision_month"]!=date[:7]
                 spare = account["cash_sek"]>max(50.,nav*.02)
-                if data_ready and (not account.get("pending") or forced) and (monthly or forced or len(account["holdings"])<10 or spare):
+                if forced and not data_ready:
+                    if account.get("pending"):
+                        account["attempts"].append(dict(at=now.isoformat(),status="REPLACED_BY_PROTECTIVE_EXIT",decision=account["pending"]["id"]))
+                    commit(account,rankings[model],nav,fx,market.day,now,"RISK_EXIT",forced,protective_only=True)
+                elif data_ready and (not account.get("pending") or forced or trim_ratio<1) and (monthly or forced or trim_ratio<1 or len(account["holdings"])<10 or spare):
                     commit(account,rankings[model],nav,fx,market.day,now,
-                           "MONTHLY_REBALANCE" if monthly else "RISK_REPLACEMENT" if forced else "CASH_REINVESTMENT",forced)
+                           "MARKET_RISK_GRADUAL_REDUCTION" if trim_ratio<1 else "MONTHLY_REBALANCE" if monthly else "RISK_REPLACEMENT" if forced else "CASH_REINVESTMENT",
+                           forced,trim_ratio=trim_ratio)
                 mark(account,market.day,prices,fx,now)
             elif data_ready and not account.get("pending"):
                 commit(account,rankings[model],INITIAL_SEK,fx,market.day,now,"INITIAL_PAPER_PORTFOLIO")
