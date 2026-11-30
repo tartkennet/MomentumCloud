@@ -14,7 +14,7 @@ from pathlib import Path
 from momentum_core_data import atomic_json, read_json
 from momentum2_data import DataBlocked, Market, calendar, fx_rates, benchmark_indexes
 from momentum2_strategy import VERSION, START, INITIAL_SEK, RULES, WEIGHTS, NY, digest, finite, metrics, rank, regime, total_return
-from momentum2_portfolio import initialize, audit, apply_events, value, mark, commit, execute, statistics_for
+from momentum2_portfolio import initialize, audit, apply_events, value, mark, commit, execute, statistics_for, dated_fx
 
 
 def screen(market):
@@ -162,11 +162,12 @@ def next_rebalance(account,cal,now):
 
 def report_for(state,screening,rankings,exclusions,market,fx,now,independent,errors=()):
     prices = {t:b[1] for t,b in market.bars_by_day[market.day].items() if b and finite(b[1])}
+    close_fx=dated_fx(fx,market.day)
     accounts = {}
     for model,account in state["accounts"].items():
         pending_valuation=any(t["session"]>market.day for t in account["trades"]) or any(e.get("effective","")>market.day for e in account["events"])
         try:
-            values = value(account,prices,fx["usdsek"])
+            values = value(account,prices,close_fx["usdsek"])
             if pending_valuation:
                 values.update(nav_sek=None,stock_sek=None,claims_sek=None)
         except DataBlocked:
@@ -175,7 +176,7 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
         positions = []
         for ticker,holding in account["holdings"].items():
             price = prices.get(ticker)
-            worth = holding["quantity"]*price*fx["usdsek"] if finite(price) and not pending_valuation else None
+            worth = holding["quantity"]*price*close_fx["usdsek"] if finite(price) and not pending_valuation else None
             row = current_lookup.get(ticker,{})
             positions.append(dict(ticker=ticker,quantity=holding["quantity"],sector=holding["sector"],
                 value_sek=worth,cost_sek=holding["cost_sek"],return_pct=100*(worth/holding["cost_sek"]-1) if worth else None,
@@ -206,7 +207,7 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
         status="DATA_BLOCKED" if errors else "PRESTART" if now.astimezone(NY).date().isoformat()<START else "PAPER_ACTIVE" if any(a["trades"] for a in accounts.values()) else "PAPER_WAITING_FOR_EXECUTION_DATA",
         screening=screening,universe_rows=common,rankings={m:[compact(r) for r in rows] for m,rows in rankings.items()},
         top50={m:[slim(r) for r in rows[:50]] for m,rows in rankings.items()},exclusions=exclusions,
-        accounts=accounts,primary_model="A",fx={k:v for k,v in fx.items() if k!="rates"},sources=market.status,
+        accounts=accounts,primary_model="A",valuation_fx={k:v for k,v in close_fx.items() if k!="rates"},fx={k:v for k,v in fx.items() if k!="rates"},sources=market.status,
         source_capabilities=dict(historical_daily="VERIFIED",intraday="BLOCKED_MASSIVE_HTTP_403_NO_ALTERNATE_KEY"
             if not any(os.getenv(k) for k in ("FINNHUB_API_KEY","ALPACA_API_KEY")) else "CHECK_PER_EXECUTION",
             free_fallbacks=dict(finnhub_configured=bool(os.getenv("FINNHUB_API_KEY")),
@@ -287,16 +288,17 @@ def run(args):
                 commit(account,rankings[model],INITIAL_SEK,fx,market.day,now,"INITIAL_PAPER_PORTFOLIO")
         # Index observations are kept separate from strategy holdings.
         if market.day>=START:
+            close_fx=dated_fx(fx,market.day)
             levels = benchmark_indexes(market.client,args.cache,market.day)
             for label,point in levels.items():
                 entry = state["benchmarks"].setdefault(label,dict(status="DATA_BLOCKED",curve=[]))
                 if point["verified"]:
                     if not entry.get("anchor") and market.day==START:
-                        entry["anchor"] = dict(level=point["level"],fx=fx["usdsek"],day=market.day)
+                        entry["anchor"] = dict(level=point["level"],fx=close_fx["usdsek"],day=market.day)
                     anchor = entry.get("anchor")
                     entry["status"] = "VERIFIED" if anchor else "MISSING_SAME_START_DATE_ANCHOR"
                     if anchor and not any(r["date"]==market.day for r in entry["curve"]):
-                        entry["curve"].append(dict(date=market.day,nav_sek=INITIAL_SEK*point["level"]/anchor["level"]*fx["usdsek"]/anchor["fx"]))
+                        entry["curve"].append(dict(date=market.day,nav_sek=INITIAL_SEK*point["level"]/anchor["level"]*close_fx["usdsek"]/anchor["fx"]))
                 else:
                     entry.update(status="DATA_BLOCKED",reason=point["reason"])
         else:

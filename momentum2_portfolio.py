@@ -65,6 +65,27 @@ def audit(state):
     return dict(status="PASS",models=3,live_approved=False,broker_orders_enabled=False)
 
 
+def dated_fx(fx,day):
+    rates=dict(fx.get("rates",{}))
+    rates[fx["date"]]=fx["usdsek"]
+    available=[d for d,v in rates.items() if d<=day and finite(v) and v>0]
+    if not available:
+        raise DataBlocked("VALUATION_FX_MISSING")
+    selected=max(available)
+    return dict(fx,date=selected,usdsek=rates[selected])
+
+
+def entitled_quantity(account,market,ticker,ex_day):
+    records=[dict(day=t["session"],phase=1,stamp=t["recorded_at"],quantity=t["quantity"] if t["side"]=="BUY" else -t["quantity"])
+             for t in account["trades"] if t["ticker"]==ticker and t["session"]<ex_day]
+    records += [dict(day=s["execution_date"],phase=0,stamp="",ratio=s["split_to"]/s["split_from"])
+                for s in market.splits if s["ticker"]==ticker and START<=s["execution_date"]<=ex_day]
+    quantity=0.
+    for record in sorted(records,key=lambda r:(r["day"],r["phase"],r["stamp"])):
+        quantity=quantity*record["ratio"] if record["phase"]==0 else quantity+record["quantity"]
+    return quantity
+
+
 def apply_events(account, market, fx, now):
     through = account["processed_through"] or START
     event_day=max(market.day,now.astimezone(NY).date().isoformat())
@@ -84,14 +105,15 @@ def apply_events(account, market, fx, now):
     for event in sorted(market.dividends,key=lambda e:e["ex_dividend_date"]):
         day,ticker = event["ex_dividend_date"],event["ticker"]
         key = "DIVIDEND:"+str(event.get("id") or digest(event))
-        if not START<=day<=event_day or day<through or ticker not in account["holdings"] or any(x["id"]==key for x in account["events"]):
+        if not START<=day<=event_day or day<through or any(x["id"]==key for x in account["events"]):
             continue
-        # A holding bought after its ex-date has no entitlement.
-        if account["holdings"][ticker]["first_session"]>=day:
+        # Reconstruct the ex-date opening position, including already sold shares.
+        quantity=entitled_quantity(account,market,ticker,day)
+        if quantity<=0:
             continue
         if event.get("currency","USD").upper()!="USD":
             raise DataBlocked("HELD_NON_USD_DIVIDEND")
-        amount = account["holdings"][ticker]["quantity"]*event["cash_amount"]
+        amount = quantity*event["cash_amount"]
         account["receivables"].append(dict(id=key,ticker=ticker,amount_usd=amount,pay_date=event.get("pay_date")))
         account["events"].append(dict(id=key,kind="DIVIDEND_CLAIM",ticker=ticker,amount_usd=amount,effective=day,recorded_at=now.isoformat(),sequence=-1))
     remaining = []
@@ -100,7 +122,8 @@ def apply_events(account, market, fx, now):
             amount = claim["amount_usd"]*fx["usdsek"]*(1-RULES["fx_fee"])
             account["cash_sek"] += amount
             account["events"].append(dict(id=claim["id"]+":PAY",kind="DIVIDEND_PAYMENT",ticker=claim["ticker"],
-                amount_sek=amount,fx=fx["usdsek"],fx_date=fx["date"],recorded_at=now.isoformat(),sequence=-1))
+                amount_sek=amount,fx=fx["usdsek"],fx_date=fx["date"],effective=claim["pay_date"],
+                fx_fee_sek=claim["amount_usd"]*fx["usdsek"]*RULES["fx_fee"],recorded_at=now.isoformat(),sequence=-1))
         else:
             remaining.append(claim)
     account["receivables"] = remaining
@@ -272,6 +295,7 @@ def mark(account, day, prices, fx, now):
     # Fills observed after this close must not be valued backwards at that close.
     if any(t["session"]>day for t in account["trades"]) or any(e.get("effective","")>day for e in account["events"]):
         return
+    fx=dated_fx(fx,day)
     valuation = value(account,prices,fx["usdsek"])
     from momentum2_data import calendar
     sessions=calendar(now)["sessions"]
@@ -285,11 +309,12 @@ def mark(account, day, prices, fx, now):
 def statistics_for(account):
     equity = account["equity"]
     trades = account["trades"]
+    dividend_fx_fees=sum(e.get("fx_fee_sek",0) for e in account["events"] if e["kind"]=="DIVIDEND_PAYMENT")
     result = dict(total_return_pct=None,daily_change_sek=None,daily_return_pct=None,weekly_return_pct=None,monthly_return_pct=None,year_return_pct=None,
                   annualized_return_pct=None,max_drawdown_pct=None,sharpe=None,sortino=None,volatility_pct=None,
                   winning_trades_pct=None,average_win_sek=None,average_loss_sek=None,
-                  trade_costs_sek=sum(t["fees_sek"] for t in trades),
-                  fx_costs_sek=sum(t["cost_breakdown_usd"]["fx"]*t["fx_usdsek"] for t in trades),
+                  trade_costs_sek=sum(t["fees_sek"] for t in trades)+dividend_fx_fees,
+                  fx_costs_sek=sum(t["cost_breakdown_usd"]["fx"]*t["fx_usdsek"] for t in trades)+dividend_fx_fees,
                   turnover_pct=sum(t["notional_sek"] for t in trades)/INITIAL_SEK*100,sessions=len(equity),
                   closed_lots=0,rf_convention="ZERO_RF_EXPLICIT",sample_warning=None)
     if not equity:

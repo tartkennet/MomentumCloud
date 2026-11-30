@@ -52,6 +52,7 @@ class SignalTests(unittest.TestCase):
         account["cash_sek"]=24800
         proposal=commit(account,ranked,25000,dict(usdsek=10,date="2026-12-02"),"2026-12-01",now,"CASH_REINVESTMENT")
         self.assertTrue(any(o["side"]=="BUY" and o["ticker"]=="T13" and o["quantity"]>=1 for o in proposal["orders"]))
+        account["trades"]=[dict(ticker="T13",quantity=1,side="BUY",session="2026-12-01",recorded_at="2026-12-01T16:00:00+00:00")]
         market=SimpleNamespace(day="2026-12-01",splits=[],dividends=[dict(id="D",ticker="T13",
             ex_dividend_date="2026-12-02",cash_amount=1,currency="USD",pay_date="2026-12-10")])
         apply_events(account,market,dict(usdsek=10,date="2026-12-02"),now)
@@ -112,6 +113,36 @@ class SignalTests(unittest.TestCase):
             profile=market.profile(dict(ticker="TEST",cik="2"))
             self.assertEqual(profile["market_cap"],600000000)
             self.assertEqual(len(calls),1)
+
+    def test_dividend_entitlement_uses_ex_date_shares_before_later_split(self):
+        from momentum2_portfolio import apply_events
+        now=datetime(2026,12,10,16,tzinfo=timezone.utc)
+        account=initialize(now)["accounts"]["A"]
+        account["holdings"]={"TEST":dict(quantity=10,first_session="2026-12-01",peak=20,cost_usd_per_share=20,cost_sek=2000)}
+        account["trades"]=[dict(ticker="TEST",quantity=10,side="BUY",session="2026-12-01",recorded_at="2026-12-01T16:00:00+00:00")]
+        market=SimpleNamespace(day="2026-12-09",
+            splits=[dict(id="S",ticker="TEST",execution_date="2026-12-10",split_from=1,split_to=2)],
+            dividends=[dict(id="D",ticker="TEST",ex_dividend_date="2026-12-08",cash_amount=1,currency="USD",pay_date="2026-12-10")])
+        apply_events(account,market,dict(usdsek=10,date="2026-12-10"),now)
+        claim=next(e for e in account["events"] if e["kind"]=="DIVIDEND_CLAIM")
+        payment=next(e for e in account["events"] if e["kind"]=="DIVIDEND_PAYMENT")
+        self.assertEqual(account["holdings"]["TEST"]["quantity"],20)
+        self.assertEqual(claim["amount_usd"],10)
+        self.assertEqual(payment["effective"],"2026-12-10")
+        self.assertAlmostEqual(payment["amount_sek"],99.75)
+
+    def test_historical_close_valuation_never_uses_a_later_currency_fix(self):
+        from momentum2_portfolio import mark,dated_fx
+        now=datetime(2026,12,2,16,tzinfo=timezone.utc)
+        account=initialize(now)["accounts"]["A"]
+        account["holdings"]={"TEST":dict(quantity=1)}
+        account["cash_sek"]=24800
+        fx=dict(usdsek=12,date="2026-12-02",rates={"2026-12-01":10,"2026-12-02":12})
+        mark(account,"2026-12-01",{"TEST":20},fx,now)
+        self.assertEqual(account["equity"][0]["fx"],10)
+        self.assertEqual(account["equity"][0]["nav_sek"],25000)
+        with self.assertRaises(DataBlocked):
+            dated_fx(dict(usdsek=12,date="2026-12-02"),"2026-12-01")
 
     def test_exact_weights_and_young_ipo_normalization(self):
         young=bars(70)
