@@ -58,3 +58,5 @@ nav a[aria-current=page] { font-weight:750; }
   .card { padding:18px; }
   .app-shell > header { gap:12px; }
 }
+
+.card p, .card dd, .card a, .card summary { overflow-wrap:anywhere; }

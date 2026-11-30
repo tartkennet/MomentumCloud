@@ -155,12 +155,17 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
                 "NO_POSITIVE_3M_CANDIDATES" if not any(r.get("r63",0)>0 for r in rankings[model]) else
                 "PARTIALLY_INVESTED_OR_PENDING_WHOLE_SHARES")
     slim = lambda row:{k:v for k,v in row.items() if k!="return_series63"}
+    compact = lambda row:{k:row[k] for k in ("ticker","score","rank","normalized_weights","components")}
+    common = [slim(r) for r in rankings["A"]]
+    for row in common:
+        for key in ("score","rank","normalized_weights","components"):
+            row.pop(key,None)
     return dict(schema_version=2,version=VERSION,start_date=START,initial_sek=INITIAL_SEK,
         mode="PAPER_ONLY",live_approved=False,broker_orders_enabled=False,
         generated_at=now.isoformat(),last_success_at=now.isoformat(),price_as_of=market.day,
         expected_price_as_of=market.cal["expected_close"],market_calendar=market.cal,
         status="DATA_BLOCKED" if errors else "PRESTART" if now.astimezone(NY).date().isoformat()<START else "PAPER_ACTIVE" if any(a["trades"] for a in accounts.values()) else "PAPER_WAITING_FOR_EXECUTION_DATA",
-        screening=screening,rankings={m:[slim(r) for r in rows] for m,rows in rankings.items()},
+        screening=screening,universe_rows=common,rankings={m:[compact(r) for r in rows] for m,rows in rankings.items()},
         top50={m:[slim(r) for r in rows[:50]] for m,rows in rankings.items()},exclusions=exclusions,
         accounts=accounts,primary_model="A",fx={k:v for k,v in fx.items() if k!="rates"},sources=market.status,
         source_capabilities=dict(historical_daily="VERIFIED",intraday="BLOCKED_MASSIVE_HTTP_403_NO_ALTERNATE_KEY"
@@ -258,7 +263,9 @@ def run(args):
         else:
             state["benchmarks"] = {name:dict(status="AWAITING_START_DATE",curve=[]) for name in ("S&P 500 Total Return","Nasdaq 100 Total Return")}
         state["evaluation_report"] = evaluate(state,rows,exclusions,market.day,now)
-        state["runs"].append(dict(at=now.isoformat(),price_as_of=market.day,coverage=coverage,status="COMPLETE" if data_ready else "DATA_BLOCKED"))
+        state["runs"].append(dict(at=now.isoformat(),price_as_of=market.day,
+            counts={key:coverage[key] for key in ("total","analyzed","qualified","excluded","profile_resolved")},
+            exclusion_digest=digest(exclusions),status="COMPLETE" if data_ready else "DATA_BLOCKED"))
         independent = audit(state)
         atomic_json(out/"state.json",state)
         report = report_for(state,coverage,rankings,exclusions,market,fx,now,independent,

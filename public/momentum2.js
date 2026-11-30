@@ -36,10 +36,14 @@ function drawChart(){
     '<text x="40" y="265" fill="currentColor">'+esc(dates[0])+'</text><text x="870" y="265" fill="currentColor">'+esc(dates.at(-1))+'</text></svg>';
   $('legend').innerHTML='<div class="legend">'+lines.map((l,i)=>'<span style="--color:'+colors[i]+'">'+esc(l.name)+(l.rows.length?'':' · underlag saknas')+'</span>').join('')+'</div>';
 }
+function rankedRows(model){
+  const common=new Map((data.universe_rows||[]).map(r=>[r.ticker,r]));
+  return (data.rankings?.[model]||data.top50?.[model]||[]).map(r=>({...common.get(r.ticker),...r}));
+}
 function renderRanking(){
   const model=$('rank-model').value;
   const query=$('rank-search').value.trim().toUpperCase();
-  let rows=(data.rankings?.[model]||data.top50?.[model]||[]).filter(r=>!query||r.ticker.includes(query)||(r.name||'').toUpperCase().includes(query));
+  let rows=rankedRows(model).filter(r=>!query||r.ticker.includes(query)||(r.name||'').toUpperCase().includes(query));
   if($('rank-count').value==='50')rows=rows.slice(0,50);
   $('rank-table').innerHTML=table(['Rank','Aktie','Poäng','1 mån','3 mån','6 mån','12 mån','Relativ styrka','Volatilitet','Volymkvot','Från topp','Sektor'],rows.map(r=>[
     esc(r.rank),'<strong>'+esc(r.ticker)+'</strong><small>'+esc(r.name)+'</small>',number(r.score),
@@ -49,7 +53,7 @@ function renderRanking(){
 }
 function capitalPreview(){
   const capital=Number($('capital').value),fx=data.fx?.usdsek;
-  const ranked=data.rankings?.A||[];
+  const ranked=rankedRows('A');
   if(!Number.isFinite(capital)||capital<=0||!Number.isFinite(fx)||fx<=0){$('capital-preview').textContent='Inväntar verifierat urval och valutakurs.';return;}
   const sectors=new Map(),rows=[];
   for(const row of ranked){
