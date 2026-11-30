@@ -144,7 +144,7 @@ def evaluate(state,rows,excluded,day,now,rankings):
         suggestions.append("Validate ATR multipliers on a separate chronological holdout before changing exit rules.")
     return dict(as_of=day,strongest_day=[dict(ticker=r["ticker"],return_1d=r["r1"]) for r in sorted(rows,key=lambda x:-x["r1"])[:20]],
         strongest_1m=[dict(ticker=r["ticker"],return_1m=r["r21"],return_3m=r["r63"],
-        first_identified=stored[r["ticker"]]["first_identified"],trend_start=r.get("positive_trend_start"),
+        first_identified=stored[r["ticker"]]["first_identified"],first_observed_at=stored[r["ticker"]]["first_observed_at"],trend_start=r.get("positive_trend_start"),
         trend_start_left_censored=r.get("trend_start_left_censored"),earlier_exclusion=stored[r["ticker"]].get("last_exclusion"),
         first_top20_signal_as_of={m:stored[r["ticker"]].get("first_top20_"+m) for m in WEIGHTS},
         first_top20_observed_at={m:stored[r["ticker"]].get("first_top20_observed_at_"+m) for m in WEIGHTS}) for r in winners],

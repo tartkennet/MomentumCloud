@@ -87,6 +87,7 @@ class SignalTests(unittest.TestCase):
         entry=state["evaluation"]["T0"]
         self.assertEqual(entry["first_identified"],"2026-11-30")
         self.assertEqual(entry["first_signal_as_of"],"2026-11-27")
+        self.assertEqual(report["strongest_1m"][0]["first_observed_at"],now.isoformat())
         self.assertEqual(report["strongest_1m"][0]["first_top20_observed_at"]["A"],now.isoformat())
 
     def test_reused_share_count_respects_splits_and_never_crosses_issuers(self):

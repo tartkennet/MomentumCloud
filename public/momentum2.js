@@ -143,7 +143,7 @@ function render(){
   const evaluation=data.evaluation||{};
   $('exclusions').innerHTML=table(['Orsak','Antal'],Object.entries(c.reasons||{}).sort((a,b)=>b[1]-a[1]).map(([name,count])=>[esc(name),esc(count)]));
   $('examples').innerHTML=table(['Aktie','Bedömning','Skäl'],(evaluation.named_examples||[]).map(r=>[esc(r.ticker),esc(r.status),esc(r.reason||'Samma urvalsregler som övriga universum')]));
-  $('evaluation').innerHTML=table(['Aktie','1 mån','Trend från','Först identifierad','Tidigare spärr'],(evaluation.strongest_1m||[]).map(r=>[esc(r.ticker),esc(pct(r.return_1m*100)),esc(r.trend_start)+(r.trend_start_left_censored?' eller tidigare':''),esc(r.first_identified),esc(r.earlier_exclusion?.reason||'Ingen sparad spärr')]))+
+  $('evaluation').innerHTML=table(['Aktie','1 mån','Trend från','Först identifierad','Tidigare spärr'],(evaluation.strongest_1m||[]).map(r=>[esc(r.ticker),esc(pct(r.return_1m*100)),esc(r.trend_start)+(r.trend_start_left_censored?' eller tidigare':''),esc(r.first_observed_at?time(r.first_observed_at):'Inväntar verifierad tidsstämpel'),esc(r.earlier_exclusion?.reason||'Ingen sparad spärr')]))+
     '<p>Förbättringar prövas historiskt före parameterändring.</p><ul>'+(evaluation.suggestions||[]).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'+
     table(['Modell','Såld aktie','Sedan försäljning'],(evaluation.early_exit_followup||[]).map(r=>[esc(r.model),esc(r.ticker),esc(pct(r.subsequent_price_change_pct))]));
   $('daily-report').innerHTML='<p>'+esc((a.positions?.length||0)+' innehav, '+(allTrades.filter(t=>t.session===data.price_as_of).length)+' affärer på kursdatumet och '+(c.qualified??'—')+' verifierade kandidater.')+'</p><p>Kassaskäl · '+esc(a.cash_reason||'Inväntar uppdatering')+'</p>';
