@@ -302,7 +302,7 @@ def mark(account, day, prices, fx, now):
     previous=account["equity"][-1]["date"] if account["equity"] else None
     gap=sum((previous<d<=day) if previous else (START<=d<=day) for d in sessions)>1
     account["equity"].append(dict(date=day,gap_before=gap,observed_at=now.isoformat(),fx=fx["usdsek"],fx_date=fx["date"],
-        **valuation,fees_sek=sum(t["fees_sek"] for t in account["trades"]),
+        **valuation,fees_sek=sum(t["fees_sek"] for t in account["trades"])+sum(e.get("fx_fee_sek",0) for e in account["events"] if e["kind"]=="DIVIDEND_PAYMENT"),
         invested_pct=100*valuation["stock_sek"]/valuation["nav_sek"]))
 
 
@@ -372,5 +372,5 @@ def statistics_for(account):
                       average_win_sek=statistics.fmean(wins) if wins else None,
                       average_loss_sek=statistics.fmean(losses) if losses else None)
     if not contiguous:
-        result.update(sample_warning="Missing observed sessions prevent contiguous daily risk ratios.")
+        result.update(max_drawdown_pct=None,sample_warning="Missing observed sessions prevent a complete drawdown series and contiguous daily risk ratios.")
     return result

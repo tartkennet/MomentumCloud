@@ -275,6 +275,7 @@ class CalendarAndExecutionTests(unittest.TestCase):
         self.assertIsNone(summary["daily_return_pct"])
         self.assertIsNone(summary["sharpe"])
         self.assertIsNone(summary["weekly_return_pct"])
+        self.assertIsNone(summary["max_drawdown_pct"])
 
     def test_protective_exit_can_be_planned_without_a_new_complete_universe(self):
         now=datetime.fromisoformat("2026-12-02T15:00:00+00:00")
