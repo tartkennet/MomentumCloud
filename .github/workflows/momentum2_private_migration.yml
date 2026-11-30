@@ -56,7 +56,22 @@ jobs:
           git('push','origin','HEAD:refs/heads/'+branch)
           print('CI_PRIVATE_RECEIVER_SEALED',flush=True)
           PY
-      - name: Start the full resumable collection before the next scheduled interval
+      - name: Verify the production privacy guard and enabled scheduler
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run momentum2.yml --ref main --repo "${{ github.repository }}"
+        run: |
+          python - <<'PY'
+          import urllib.request,urllib.error,subprocess,json,os
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):return None
+          opener=urllib.request.build_opener(NoRedirect())
+          try:
+              status=opener.open('https://momentum-cloud.vercel.app/api/momentum2',timeout=20).status
+          except urllib.error.HTTPError as error:
+              status=error.code
+          assert status in (401,403,302,303,307,308),('PUBLIC_MARKET_DATA_EXPOSED',status)
+          print('ANONYMOUS_PRODUCTION_API_DENIED',status,flush=True)
+          workflow=json.loads(subprocess.check_output(['gh','api','repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/workflows/momentum2.yml'],text=True))
+          assert workflow['state']=='active',workflow['state']
+          print('MOMENTUM2_SCHEDULER_VERIFIED',workflow['state'],workflow['path'],flush=True)
+          PY
