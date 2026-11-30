@@ -43,8 +43,10 @@ def screen(market):
             reason = "PRICE_UNDER_5_USD"
         else:
             history = market.history(ticker)
-            if len(history)<RULES["minimum_sessions"]:
-                reason = "HISTORY_UNDER_THREE_MONTHS_OR_INTERNAL_GAP"
+            if not history:
+                reason = "INTERNAL_HISTORY_GAP"
+            elif len(history)<RULES["minimum_sessions"]:
+                reason = "HISTORY_UNDER_THREE_MONTHS"
             elif sum(b["close"]*b["volume"] for b in history[-20:])/20<RULES["min_adv20"]:
                 reason = "ADV20_UNDER_2M_USD"
             else:
@@ -75,7 +77,10 @@ def screen(market):
         else:
             by_issuer[row["cik"]] = row
     rows = list(by_issuer.values())
-    counts = dict(total=len(market.records),analyzed=examined,qualified=len(rows),excluded=len(excluded),
+    unresolved=sum(r["reason"]=="INCREMENTAL_COLLECTION_BUDGET" or r["reason"].startswith(("MASSIVE_HTTP_","PROFILE_")) or
+                   r["reason"] in ("CURRENT_SESSION_PRICE_MISSING","MARKET_CAP_NOT_VERIFIABLE","INTERNAL_HISTORY_GAP") for r in excluded)
+    counts = dict(total=len(market.records),analyzed=examined-unresolved,inspected_records=examined,
+                  unresolved_inputs=unresolved,qualified=len(rows),excluded=len(excluded),
                   reasons=dict(Counter(r["reason"] for r in excluded)),profile_candidates=profile_candidates,
                   profile_resolved=profile_resolved,profile_coverage=profile_resolved/profile_candidates if profile_candidates else 0,
                   scope="All dated XNAS, XNYS and XASE common-stock reference records. No watchlist or ADV truncation.",
@@ -85,13 +90,28 @@ def screen(market):
     return rows,excluded,counts,benchmark
 
 
-def evaluate(state,rows,excluded,day,now):
+def evaluate(state,rows,excluded,day,now,rankings):
     stored = state["evaluation"]
     lookup = {r["ticker"]:r for r in rows}
     reasons = {r["ticker"]:r["reason"] for r in excluded}
+    ranked_names={model:{r["ticker"] for r in ranked[:20] if finite(r.get("score"))} for model,ranked in rankings.items()}
+    for row in excluded:
+        entry=stored.setdefault(row["ticker"],{})
+        entry.setdefault("first_exclusion",dict(day=day,reason=row["reason"]))
+        if entry.get("last_exclusion",{}).get("reason")!=row["reason"]:
+            entry["last_exclusion"]=dict(day=day,reason=row["reason"])
+    for row in rows:
+        entry=stored.setdefault(row["ticker"],{})
+        entry.setdefault("first_identified",day)
+        entry.setdefault("first_observed_at",now.isoformat())
+        entry["last_qualified"]=day
+        for model,names in ranked_names.items():
+            if row["ticker"] in names:
+                entry.setdefault("first_top20_"+model,day)
     winners = sorted(rows,key=lambda r:(-r.get("r21",0),r["ticker"]))[:20]
     for row in winners:
-        entry = stored.setdefault(row["ticker"],dict(first_identified=day,first_observed_at=now.isoformat(),observations=[]))
+        entry = stored[row["ticker"]]
+        entry.setdefault("observations",[])
         if not any(o["day"]==day for o in entry["observations"]):
             entry["observations"].append(dict(day=day,return_1d=row["r1"],return_1m=row["r21"],return_3m=row["r63"],
                 in_models=[m for m,a in state["accounts"].items() if row["ticker"] in a["holdings"]]))
@@ -112,13 +132,15 @@ def evaluate(state,rows,excluded,day,now):
     if counts := Counter(r["reason"] for r in excluded):
         if counts.get("INCREMENTAL_COLLECTION_BUDGET"):
             suggestions.append("Finish the resumable metadata collection before interpreting missing candidates.")
-        if counts.get("HISTORY_UNDER_THREE_MONTHS_OR_INTERNAL_GAP"):
+        if counts.get("INTERNAL_HISTORY_GAP"):
             suggestions.append("Review recorded history gaps separately from genuinely young listings.")
     if any(x["subsequent_price_change_pct"]>10 and x["reason"].startswith("VOLATILITY") for x in early_sales):
         suggestions.append("Validate ATR multipliers on a separate chronological holdout before changing exit rules.")
     return dict(as_of=day,strongest_day=[dict(ticker=r["ticker"],return_1d=r["r1"]) for r in sorted(rows,key=lambda x:-x["r1"])[:20]],
         strongest_1m=[dict(ticker=r["ticker"],return_1m=r["r21"],return_3m=r["r63"],
-        first_identified=stored[r["ticker"]]["first_identified"],trend_start="NOT_CERTIFIED_BEFORE_FIRST_STORED_SCREEN") for r in winners],
+        first_identified=stored[r["ticker"]]["first_identified"],trend_start=r.get("positive_trend_start"),
+        trend_start_left_censored=r.get("trend_start_left_censored"),earlier_exclusion=stored[r["ticker"]].get("last_exclusion"),
+        first_top20={m:stored[r["ticker"]].get("first_top20_"+m) for m in WEIGHTS}) for r in winners],
         named_examples=checks,early_exit_followup=early_sales[-40:],suggestions=suggestions,
         parameter_changes_automatic=False,scope="Observed diagnostics only. No hindsight-selected parameter updates.")
 
@@ -262,7 +284,7 @@ def run(args):
                     entry.update(status="DATA_BLOCKED",reason=point["reason"])
         else:
             state["benchmarks"] = {name:dict(status="AWAITING_START_DATE",curve=[]) for name in ("S&P 500 Total Return","Nasdaq 100 Total Return")}
-        state["evaluation_report"] = evaluate(state,rows,exclusions,market.day,now)
+        state["evaluation_report"] = evaluate(state,rows,exclusions,market.day,now,rankings)
         state["runs"].append(dict(at=now.isoformat(),price_as_of=market.day,
             counts={key:coverage[key] for key in ("total","analyzed","qualified","excluded","profile_resolved")},
             exclusion_digest=digest(exclusions),status="COMPLETE" if data_ready else "DATA_BLOCKED"))

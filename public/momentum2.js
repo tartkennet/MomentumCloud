@@ -8,6 +8,8 @@ const time=value=>Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat('sv
 const table=(heads,rows)=>rows.length?'<table><thead><tr>'+heads.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p class="caption">Inga observationer att visa.</p>';
 const fact=(name,value)=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(value)+'</dd></div>';
 let data={accounts:{},top50:{},rankings:{},screening:{},errors:[]};
+let allRanking={};
+let rankingLoading=false;
 
 function navigate(name){
   const valid=['overview','models','ranking','transactions','research','operations'];
@@ -40,10 +42,35 @@ function rankedRows(model){
   const common=new Map((data.universe_rows||[]).map(r=>[r.ticker,r]));
   return (data.rankings?.[model]||data.top50?.[model]||[]).map(r=>({...common.get(r.ticker),...r}));
 }
+async function fetchRanking(){
+  const model=$('rank-model').value;
+  if($('rank-count').value!=='all'){renderRanking();return;}
+  if(allRanking[model]?.generation===data.generated_at){renderRanking();return;}
+  if(rankingLoading)return;
+  rankingLoading=true;
+  $('rank-table').textContent='Hämtar den fullständiga rankningen…';
+  try{
+    const rows=[];
+    let generation=null,total=1;
+    while(rows.length<total){
+      const response=await fetch('/api/momentum2?model='+model+'&offset='+rows.length+'&limit=500',{cache:'no-store'});
+      const page=await response.json();
+      if(!response.ok||page.delivery?.verified!==true||page.model!==model)throw new Error('Rankningen saknar verifierad leverans.');
+      if(generation&&page.generation!==generation)throw new Error('Rankningen uppdaterades under hämtningen. En ny inläsning behövs.');
+      generation=page.generation;total=page.total;
+      if(!Array.isArray(page.rows)||(page.rows.length===0&&rows.length<total))throw new Error('Ofullständig rankning.');
+      rows.push(...page.rows);
+    }
+    allRanking[model]={generation,rows};
+    renderRanking();
+  }catch(error){$('rank-table').textContent=error.message;}
+  finally{rankingLoading=false;}
+}
 function renderRanking(){
   const model=$('rank-model').value;
   const query=$('rank-search').value.trim().toUpperCase();
-  let rows=rankedRows(model).filter(r=>!query||r.ticker.includes(query)||(r.name||'').toUpperCase().includes(query));
+  const full=$('rank-count').value==='all'&&allRanking[model]?.generation===data.generated_at;
+  let rows=(full?allRanking[model].rows:rankedRows(model)).filter(r=>!query||r.ticker.includes(query)||(r.name||'').toUpperCase().includes(query));
   if($('rank-count').value==='50')rows=rows.slice(0,50);
   $('rank-table').innerHTML=table(['Rank','Aktie','Poäng','1 mån','3 mån','6 mån','12 mån','Relativ styrka','Volatilitet','Volymkvot','Från topp','Sektor'],rows.map(r=>[
     esc(r.rank),'<strong>'+esc(r.ticker)+'</strong><small>'+esc(r.name)+'</small>',number(r.score),
@@ -96,7 +123,7 @@ function render(){
   const evaluation=data.evaluation||{};
   $('exclusions').innerHTML=table(['Orsak','Antal'],Object.entries(c.reasons||{}).sort((a,b)=>b[1]-a[1]).map(([name,count])=>[esc(name),esc(count)]));
   $('examples').innerHTML=table(['Aktie','Bedömning','Skäl'],(evaluation.named_examples||[]).map(r=>[esc(r.ticker),esc(r.status),esc(r.reason||'Samma urvalsregler som övriga universum')]));
-  $('evaluation').innerHTML=table(['Aktie','1 mån','Först observerad'],(evaluation.strongest_1m||[]).map(r=>[esc(r.ticker),esc(pct(r.return_1m*100)),esc(r.first_identified)]))+
+  $('evaluation').innerHTML=table(['Aktie','1 mån','Trend från','Först identifierad','Tidigare spärr'],(evaluation.strongest_1m||[]).map(r=>[esc(r.ticker),esc(pct(r.return_1m*100)),esc(r.trend_start)+(r.trend_start_left_censored?' eller tidigare':''),esc(r.first_identified),esc(r.earlier_exclusion?.reason||'Ingen sparad spärr')]))+
     '<p>Förbättringar prövas historiskt före parameterändring.</p><ul>'+(evaluation.suggestions||[]).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'+
     table(['Modell','Såld aktie','Sedan försäljning'],(evaluation.early_exit_followup||[]).map(r=>[esc(r.model),esc(r.ticker),esc(pct(r.subsequent_price_change_pct))]));
   $('daily-report').innerHTML='<p>'+esc((a.positions?.length||0)+' innehav, '+(allTrades.filter(t=>t.session===data.price_as_of).length)+' affärer på kursdatumet och '+(c.qualified??'—')+' verifierade kandidater.')+'</p><p>Kassaskäl · '+esc(a.cash_reason||'Inväntar uppdatering')+'</p>';
@@ -118,7 +145,7 @@ async function load(){
 }
 for(const link of document.querySelectorAll('nav [data-tab]'))link.addEventListener('click',()=>navigate(link.dataset.tab));
 window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)));
-for(const id of ['rank-model','rank-count'])$(id).addEventListener('change',renderRanking);
+for(const id of ['rank-model','rank-count'])$(id).addEventListener('change',fetchRanking);
 $('rank-search').addEventListener('input',renderRanking);
 $('capital-form').addEventListener('submit',e=>{e.preventDefault();capitalPreview();});
 $('theme').addEventListener('click',()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;try{localStorage.setItem('momentum-theme',t);}catch{}});

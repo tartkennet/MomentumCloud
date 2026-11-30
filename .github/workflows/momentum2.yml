@@ -40,6 +40,9 @@ jobs:
           retention-days: 7
   paper:
     needs: verify
+    permissions:
+      contents: write
+      actions: write
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
@@ -88,6 +91,29 @@ jobs:
           path: momentum2_recovery
           key: momentum2-inputs-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: momentum2-inputs-
+      - name: Stop archived paper schedulers before the new cohort
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json,subprocess,os,time
+          from pathlib import Path
+          prior=Path('momentum2_previous/state.json')
+          if prior.exists() and json.loads(prior.read_text()).get('archive'):raise SystemExit(0)
+          repo=os.environ['GITHUB_REPOSITORY']
+          legacy={'best_v2_user.yml','momentum_best_v2.yml','momentum10_best.yml','quality_forward.yml','core_portfolio_forward.yml','h3_display.yml','momentum_core.yml'}
+          cancelled=[]
+          for status in ('queued','in_progress','pending','waiting'):
+              raw=subprocess.check_output(['gh','api','repos/'+repo+'/actions/runs?status='+status+'&per_page=100'],text=True)
+              for run in json.loads(raw)['workflow_runs']:
+                  if run.get('path','').split('/')[-1] not in legacy:continue
+                  if str(run['id'])==os.environ['GITHUB_RUN_ID']:continue
+                  result=subprocess.run(['gh','api','-X','POST','repos/'+repo+'/actions/runs/'+str(run['id'])+'/cancel'],capture_output=True,text=True)
+                  if result.returncode==0:cancelled.append(run['id'])
+          print('ARCHIVED_AUTOMATIC_RUNS_CANCELLED',cancelled,flush=True)
+          Path('momentum2_output/legacy-cancellation.json').write_text(json.dumps({'cancelled_runs':cancelled}))
+          PY
       - name: Resume verified incremental collection from a prior attempt
         run: |
           if test -f momentum2_recovery/cache.sealed; then

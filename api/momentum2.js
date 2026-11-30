@@ -38,6 +38,27 @@ function timing(data, now = Date.now()) {
     close_data_delayed: Boolean(Number.isFinite(nextClose) && now > nextClose + 10 * 3600000)};
 }
 
+function publicReport(data, req) {
+  const params = new URL(req.url || '/', 'https://momentum.invalid').searchParams;
+  const model = params.get('model');
+  if (['A', 'B', 'C'].includes(model)) {
+    const rawOffset = Number(params.get('offset') || 0);
+    const offset = Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+    const rawLimit = Number(params.get('limit') || 500);
+    const limit = Number.isSafeInteger(rawLimit) ? Math.min(500, Math.max(1, rawLimit)) : 500;
+    const common = new Map((data.universe_rows || []).map(r => [r.ticker, r]));
+    const all = data.rankings?.[model] || [];
+    return {version: data.version, mode: data.mode, generation: data.generated_at, model,
+      total: all.length, offset, delivery: data.delivery,
+      rows: all.slice(offset, offset + limit).map(r => ({...common.get(r.ticker), ...r}))};
+  }
+  const visible = new Set(Object.values(data.rankings || {}).flatMap(rows => rows.slice(0, 50).map(r => r.ticker)));
+  const {universe_rows, rankings, exclusions, ...light} = data;
+  return {...light, universe_rows: (universe_rows || []).filter(r => visible.has(r.ticker)),
+    rankings: Object.fromEntries(Object.entries(rankings || {}).map(([m, rows]) => [m, rows.slice(0, 50)])),
+    ranking_totals: Object.fromEntries(Object.entries(rankings || {}).map(([m, rows]) => [m, rows.length]))};
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
@@ -51,7 +72,7 @@ module.exports = async function handler(req, res) {
     data.delivery = {verified: true, source: 'append_only_server_journal'};
     data.operations = timing(data);
     if (data.operations.delayed) data.errors = [...(data.errors || []), 'SCHEDULED_COLLECTION_OVERDUE'];
-    return res.status(200).json(data);
+    return res.status(200).json(publicReport(data, req));
   } catch {
     try {
       data = validate(JSON.parse(await fs.readFile(path.join(process.cwd(), 'public/data/momentum2.json'), 'utf8')));
@@ -62,8 +83,10 @@ module.exports = async function handler(req, res) {
     data.delivery = {verified: false, source: 'dated_initial_cohort'};
     data.operations = timing(data);
     data.errors = [...(data.errors || []), 'CURRENT_JOURNAL_UNAVAILABLE'];
-    return res.status(503).json(data);
+    return res.status(503).json(publicReport(data, req));
   }
 };
 module.exports.validate = validate;
 module.exports.timing = timing;
+
+module.exports.publicReport = publicReport;

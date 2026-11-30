@@ -184,9 +184,26 @@ class Market:
         setattr(self, kind, rows)
 
     def history(self, ticker):
+        from backtest_momentum_v3 import STOCK_CORPORATE_ACTIONS
+        lineage=[]
+        current,cutoff=ticker,self.day
+        seen={ticker}
+        while True:
+            matches=[(old,e) for old,e in STOCK_CORPORATE_ACTIONS.items() if e.get("reason")=="TICKER_CHANGE"
+                     and e.get("shares_per_share")==1 and e.get("successor_ticker")==current and e["effective_date"]<=cutoff]
+            if not matches:break
+            if len(matches)!=1 or matches[0][0] in seen:
+                raise DataBlocked("AMBIGUOUS_TICKER_LINEAGE")
+            old,event=matches[0]
+            lineage.append((event["effective_date"],old))
+            seen.add(old)
+            current,cutoff=old,event["effective_date"]
         result = []
         for day in self.days:
-            bar = self.bars_by_day[day].get(ticker)
+            symbol=ticker
+            for effective,old in lineage:
+                if day<effective:symbol=old
+            bar = self.bars_by_day[day].get(symbol)
             if bar and all(finite(bar[i]) and bar[i]>0 for i in (0,1)) and finite(bar[2]) and bar[2]>=0:
                 result.append(dict(date=day, open=bar[0], close=bar[1], volume=bar[2],
                                    high=bar[3] if len(bar)>3 else None, low=bar[4] if len(bar)>4 else None))
@@ -280,7 +297,7 @@ def validate_quote(quote, now, committed, market):
         raise DataBlocked("QUOTE_PRECEDES_DECISION_OR_IS_FUTURE")
     if timestamp.astimezone(NY).date()!=now.astimezone(NY).date():
         raise DataBlocked("QUOTE_WRONG_SESSION")
-    if not market["trading"] or not (market["regular_open"] < timestamp.isoformat() < market["regular_close"]):
+    if not market["trading"] or not (datetime.fromisoformat(market["regular_open"]) < timestamp < datetime.fromisoformat(market["regular_close"])):
         raise DataBlocked("QUOTE_OUTSIDE_EXCHANGE_SESSION")
     age = (now-timestamp).total_seconds()
     if age>RULES["quote_max_age_seconds"]:

@@ -25,3 +25,19 @@ test('the run monitor treats a failed refresh as a missed deadline', () => {
   assert.ok(Date.parse(stale.next_attempt)>now);
   assert.equal(handler.timing({...initial,last_success_at:'2026-12-02T14:00:00Z'},now).delayed,false);
 });
+
+test('full-universe pages preserve metrics and bound the primary dashboard payload', () => {
+  const common = Array.from({length: 1600}, (_, i) => ({ticker:'T'+i,r21:.1,r63:.2,price:20,name:'Example'}));
+  const rows = common.map((r, i) => ({ticker:r.ticker,rank:i+1,score:99-i/20}));
+  const report = {...initial,generated_at:'2026-11-30T20:00:00Z',universe_rows:common,
+    rankings:{A:rows,B:rows,C:rows},delivery:{verified:true}};
+  const light=handler.publicReport(report,{url:'/api/momentum2'});
+  assert.equal(light.rankings.A.length,50);
+  assert.equal(light.ranking_totals.A,1600);
+  assert.equal(light.universe_rows.length,50);
+  const page=handler.publicReport(report,{url:'/api/momentum2?model=A&offset=500&limit=10000'});
+  assert.equal(page.rows.length,500);
+  assert.equal(page.rows[0].ticker,'T500');
+  assert.equal(page.rows[0].r63,.2);
+  assert.equal(page.generation,report.generated_at);
+});
