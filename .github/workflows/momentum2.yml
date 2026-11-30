@@ -2,6 +2,8 @@ name: MomentumCloud 2 automated paper portfolios
 run-name: Momentum 2 ${{ github.event_name }} ${{ github.run_attempt }}
 on:
   workflow_dispatch:
+  pull_request:
+    paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2.py','tests/momentum2.test.js','.github/workflows/momentum2.yml']
   push:
     branches: [main, momentumcloud-2-20261201]
     paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2.py','tests/momentum2.test.js','.github/workflows/momentum2.yml','docs/MOMENTUM2_PROTOCOL.md']
@@ -11,7 +13,7 @@ permissions:
   contents: write
   actions: read
 concurrency:
-  group: momentumcloud-2-paper-and-inputs
+  group: momentumcloud-2-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'paper-and-inputs' }}
   cancel-in-progress: false
 jobs:
   verify:
@@ -26,7 +28,7 @@ jobs:
       - run: python -m pip install -r requirements.txt playwright==1.56.0
       - name: Verify portfolio rules, clock, split returns, fees, no lookahead and no duplicate trades
         run: |
-          python -m py_compile momentum2.py momentum2_data.py momentum2_strategy.py momentum2_portfolio.py momentum2_publish.py momentum2_replay.py
+          python -m py_compile momentum2.py momentum2_data.py momentum2_strategy.py momentum2_portfolio.py momentum2_publish.py momentum2_replay.py momentum2_private.py
           python -m unittest discover -s tests -p test_momentum2.py -v
           node --check public/momentum2.js
           node --test tests/momentum2.test.js
@@ -39,6 +41,7 @@ jobs:
           path: momentum2_browser_checks/
           retention-days: 7
   paper:
+    if: github.event_name != 'pull_request'
     needs: verify
     permissions:
       contents: write
@@ -73,10 +76,15 @@ jobs:
           branch='momentum2-observed-snapshots'
           if git('ls-remote','--heads','origin','refs/heads/'+branch):
               git('fetch','--no-tags','origin','refs/heads/'+branch)
-              for source,dest in [('momentum2-state.json','state.json'),('public/data/momentum2.json','report.json')]:
-                  Path('momentum2_previous/'+dest).write_text(git('show','FETCH_HEAD:'+source))
               meta=json.loads(git('show','FETCH_HEAD:momentum2-current-manifest.json'))
               release='momentum2-paper-inputs-v1'
+              gh('release','download',release,'--pattern',meta['journal_asset'],'--output','momentum2_restore/journal.sealed')
+              assert hashlib.sha256(Path('momentum2_restore/journal.sealed').read_bytes()).hexdigest()==meta['journal_sha256']
+              from cache_momentum_inputs import transfer
+              transfer('unseal','momentum2_previous','momentum2_restore/journal.sealed')
+              from momentum2_strategy import digest
+              assert digest(json.loads(Path('momentum2_previous/state.json').read_text()))==meta['state_sha256']
+              assert digest(json.loads(Path('momentum2_previous/report.json').read_text()))==meta['report_sha256']
           else:
               git('fetch','--no-tags','origin','refs/heads/best-v2-observed-snapshots')
               meta=json.loads(git('show','FETCH_HEAD:best-v2-current-manifest.json'))
@@ -122,9 +130,11 @@ jobs:
       - name: Screen the dated full US universe and process all three paper portfolios
         run: |
           budget=2100
-          if test "$GITHUB_REF" != refs/heads/main; then budget=150; fi
+          if test "$GITHUB_EVENT_NAME" = push || test "$GITHUB_REF" != refs/heads/main; then budget=150; fi
           python momentum2.py --cache .momentum2_market_cache --previous momentum2_previous --output momentum2_output --budget "$budget"
-          python momentum2_replay.py --cache .momentum2_market_cache --output momentum2_output/backtest.json
+      - name: Separate historical input audit (never a paper-trading gate)
+        continue-on-error: true
+        run: python momentum2_replay.py --cache .momentum2_market_cache --output momentum2_output/backtest.json
       - name: Preserve incremental raw inputs after success or source failure
         if: always()
         run: |
@@ -139,7 +149,9 @@ jobs:
         if: always()
         with:
           name: Momentum2_verified_report
-          path: momentum2_output/
+          path: |
+            momentum2_output/diagnostics.json
+            momentum2_output/backtest.json
           retention-days: 30
       - name: Keep two durable encrypted input copies before compare-and-swap publication
         if: success() && github.ref == 'refs/heads/main'

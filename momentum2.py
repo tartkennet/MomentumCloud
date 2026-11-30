@@ -14,7 +14,7 @@ from pathlib import Path
 from momentum_core_data import atomic_json, read_json
 from momentum2_data import DataBlocked, Market, calendar, fx_rates, benchmark_indexes
 from momentum2_strategy import VERSION, START, INITIAL_SEK, RULES, WEIGHTS, NY, digest, finite, metrics, rank, regime, total_return
-from momentum2_portfolio import initialize, audit, apply_events, value, mark, commit, execute, statistics_for
+from momentum2_portfolio import initialize, audit, apply_events, value, mark, commit, execute, statistics_for, dated_fx
 
 
 def screen(market):
@@ -102,12 +102,18 @@ def evaluate(state,rows,excluded,day,now,rankings):
             entry["last_exclusion"]=dict(day=day,reason=row["reason"])
     for row in rows:
         entry=stored.setdefault(row["ticker"],{})
-        entry.setdefault("first_identified",day)
+        entry.setdefault("first_signal_as_of",entry.get("first_identified",day))
         entry.setdefault("first_observed_at",now.isoformat())
+        entry["first_identified"]=datetime.fromisoformat(entry["first_observed_at"]).astimezone(NY).date().isoformat()
         entry["last_qualified"]=day
         for model,names in ranked_names.items():
             if row["ticker"] in names:
-                entry.setdefault("first_top20_"+model,day)
+                key="first_top20_"+model
+                if key not in entry:
+                    entry[key]=day
+                    entry["first_top20_observed_at_"+model]=now.isoformat()
+                elif entry[key]==entry["first_signal_as_of"]:
+                    entry.setdefault("first_top20_observed_at_"+model,entry["first_observed_at"])
     winners = sorted(rows,key=lambda r:(-r.get("r21",0),r["ticker"]))[:20]
     for row in winners:
         entry = stored[row["ticker"]]
@@ -138,20 +144,30 @@ def evaluate(state,rows,excluded,day,now,rankings):
         suggestions.append("Validate ATR multipliers on a separate chronological holdout before changing exit rules.")
     return dict(as_of=day,strongest_day=[dict(ticker=r["ticker"],return_1d=r["r1"]) for r in sorted(rows,key=lambda x:-x["r1"])[:20]],
         strongest_1m=[dict(ticker=r["ticker"],return_1m=r["r21"],return_3m=r["r63"],
-        first_identified=stored[r["ticker"]]["first_identified"],trend_start=r.get("positive_trend_start"),
+        first_identified=stored[r["ticker"]]["first_identified"],first_observed_at=stored[r["ticker"]]["first_observed_at"],trend_start=r.get("positive_trend_start"),
         trend_start_left_censored=r.get("trend_start_left_censored"),earlier_exclusion=stored[r["ticker"]].get("last_exclusion"),
-        first_top20={m:stored[r["ticker"]].get("first_top20_"+m) for m in WEIGHTS}) for r in winners],
+        first_top20_signal_as_of={m:stored[r["ticker"]].get("first_top20_"+m) for m in WEIGHTS},
+        first_top20_observed_at={m:stored[r["ticker"]].get("first_top20_observed_at_"+m) for m in WEIGHTS}) for r in winners],
         named_examples=checks,early_exit_followup=early_sales[-40:],suggestions=suggestions,
         parameter_changes_automatic=False,scope="Observed diagnostics only. No hindsight-selected parameter updates.")
 
 
+def next_rebalance(account,cal,now):
+    month=max(START[:7],now.astimezone(NY).strftime("%Y-%m"))
+    if account["decision_month"]==month:
+        first=datetime.fromisoformat(month+"-01")+timedelta(days=32)
+        month=first.strftime("%Y-%m")
+    return next((d for d in cal["trading_days"] if d.startswith(month)),None)
+
+
 def report_for(state,screening,rankings,exclusions,market,fx,now,independent,errors=()):
     prices = {t:b[1] for t,b in market.bars_by_day[market.day].items() if b and finite(b[1])}
+    close_fx=dated_fx(fx,market.day)
     accounts = {}
     for model,account in state["accounts"].items():
         pending_valuation=any(t["session"]>market.day for t in account["trades"]) or any(e.get("effective","")>market.day for e in account["events"])
         try:
-            values = value(account,prices,fx["usdsek"])
+            values = value(account,prices,close_fx["usdsek"])
             if pending_valuation:
                 values.update(nav_sek=None,stock_sek=None,claims_sek=None)
         except DataBlocked:
@@ -160,7 +176,7 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
         positions = []
         for ticker,holding in account["holdings"].items():
             price = prices.get(ticker)
-            worth = holding["quantity"]*price*fx["usdsek"] if finite(price) and not pending_valuation else None
+            worth = holding["quantity"]*price*close_fx["usdsek"] if finite(price) and not pending_valuation else None
             row = current_lookup.get(ticker,{})
             positions.append(dict(ticker=ticker,quantity=holding["quantity"],sector=holding["sector"],
                 value_sek=worth,cost_sek=holding["cost_sek"],return_pct=100*(worth/holding["cost_sek"]-1) if worth else None,
@@ -171,7 +187,8 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
             **values,valuation_pending=pending_valuation,positions=positions,trades=account["trades"],statistics=account_stats,curve=account["equity"],
             pending=account["pending"],last_attempt=account["attempts"][-1] if account["attempts"] else None,
             exposure_target=account["exposure"],cash_pct=100*account["cash_sek"]/values["nav_sek"] if values["nav_sek"] else None,
-            next_rebalance="FIRST_REGULAR_SESSION_EACH_MONTH",
+            next_rebalance=next_rebalance(account,market.cal,now),
+            rebalance_rule="FIRST_REGULAR_SESSION_EACH_MONTH",regime_reason=account.get("regime_reason"),
             cash_reason="PRESTART" if now.astimezone(NY).date().isoformat()<START else
                 "EXECUTION_DATA_BLOCKED" if account["attempts"] and account["attempts"][-1].get("errors") else
                 "SCREENING_DATA_INCOMPLETE" if errors else
@@ -190,7 +207,7 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
         status="DATA_BLOCKED" if errors else "PRESTART" if now.astimezone(NY).date().isoformat()<START else "PAPER_ACTIVE" if any(a["trades"] for a in accounts.values()) else "PAPER_WAITING_FOR_EXECUTION_DATA",
         screening=screening,universe_rows=common,rankings={m:[compact(r) for r in rows] for m,rows in rankings.items()},
         top50={m:[slim(r) for r in rows[:50]] for m,rows in rankings.items()},exclusions=exclusions,
-        accounts=accounts,primary_model="A",fx={k:v for k,v in fx.items() if k!="rates"},sources=market.status,
+        accounts=accounts,primary_model="A",valuation_fx={k:v for k,v in close_fx.items() if k!="rates"},fx={k:v for k,v in fx.items() if k!="rates"},sources=market.status,
         source_capabilities=dict(historical_daily="VERIFIED",intraday="BLOCKED_MASSIVE_HTTP_403_NO_ALTERNATE_KEY"
             if not any(os.getenv(k) for k in ("FINNHUB_API_KEY","ALPACA_API_KEY")) else "CHECK_PER_EXECUTION",
             free_fallbacks=dict(finnhub_configured=bool(os.getenv("FINNHUB_API_KEY")),
@@ -271,16 +288,17 @@ def run(args):
                 commit(account,rankings[model],INITIAL_SEK,fx,market.day,now,"INITIAL_PAPER_PORTFOLIO")
         # Index observations are kept separate from strategy holdings.
         if market.day>=START:
+            close_fx=dated_fx(fx,market.day)
             levels = benchmark_indexes(market.client,args.cache,market.day)
             for label,point in levels.items():
                 entry = state["benchmarks"].setdefault(label,dict(status="DATA_BLOCKED",curve=[]))
                 if point["verified"]:
                     if not entry.get("anchor") and market.day==START:
-                        entry["anchor"] = dict(level=point["level"],fx=fx["usdsek"],day=market.day)
+                        entry["anchor"] = dict(level=point["level"],fx=close_fx["usdsek"],day=market.day)
                     anchor = entry.get("anchor")
                     entry["status"] = "VERIFIED" if anchor else "MISSING_SAME_START_DATE_ANCHOR"
                     if anchor and not any(r["date"]==market.day for r in entry["curve"]):
-                        entry["curve"].append(dict(date=market.day,nav_sek=INITIAL_SEK*point["level"]/anchor["level"]*fx["usdsek"]/anchor["fx"]))
+                        entry["curve"].append(dict(date=market.day,nav_sek=INITIAL_SEK*point["level"]/anchor["level"]*close_fx["usdsek"]/anchor["fx"]))
                 else:
                     entry.update(status="DATA_BLOCKED",reason=point["reason"])
         else:
@@ -311,6 +329,8 @@ def run(args):
         failed_state["previous_state_sha256"] = digest(old) if old else None
         atomic_json(out/"state.json",failed_state)
         print("MOMENTUM2_DATA_BLOCKED",code,flush=True)
+        if not isinstance(exc,(DataBlocked,ValueError)):
+            raise
 
 
 if __name__=="__main__":

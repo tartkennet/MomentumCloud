@@ -52,10 +52,113 @@ class SignalTests(unittest.TestCase):
         account["cash_sek"]=24800
         proposal=commit(account,ranked,25000,dict(usdsek=10,date="2026-12-02"),"2026-12-01",now,"CASH_REINVESTMENT")
         self.assertTrue(any(o["side"]=="BUY" and o["ticker"]=="T13" and o["quantity"]>=1 for o in proposal["orders"]))
+        account["trades"]=[dict(ticker="T13",quantity=1,side="BUY",session="2026-12-01",recorded_at="2026-12-01T16:00:00+00:00")]
         market=SimpleNamespace(day="2026-12-01",splits=[],dividends=[dict(id="D",ticker="T13",
             ex_dividend_date="2026-12-02",cash_amount=1,currency="USD",pay_date="2026-12-10")])
         apply_events(account,market,dict(usdsek=10,date="2026-12-02"),now)
         self.assertEqual(account["receivables"][0]["amount_usd"],1)
+
+    def test_sector_drift_is_reduced_even_when_each_winner_is_below_position_limit(self):
+        now=datetime(2026,12,2,16,tzinfo=timezone.utc)
+        account=initialize(now)["accounts"]["A"]
+        for n in (9,10,11):
+            account["holdings"]["T"+str(n)]=dict(quantity=10,sector="Sector 3",cik=str(n))
+        proposal=commit(account,rank(rows(),"A"),10000,dict(usdsek=10,date="2026-12-01"),
+                        "2026-12-01",now,"MONTHLY_REBALANCE")
+        sells={o["ticker"]:o["quantity"] for o in proposal["orders"] if o["side"]=="SELL"}
+        self.assertEqual(set(sells),{"T9","T10","T11"})
+        self.assertTrue(all(o["reason"]=="SECTOR_CONCENTRATION_REBALANCE" for o in proposal["orders"] if o["side"]=="SELL"))
+        remaining=sum((10-sells[t])*20*10 for t in sells)
+        self.assertLessEqual(remaining,4000)
+
+    def test_rebalance_dates_use_real_exchange_sessions(self):
+        from momentum2 import next_rebalance
+        now=datetime(2026,11,30,22,tzinfo=timezone.utc)
+        account=initialize(now)["accounts"]["A"]
+        self.assertEqual(next_rebalance(account,calendar(now),now),"2026-12-01")
+        account["decision_month"]="2026-12"
+        self.assertEqual(next_rebalance(account,calendar(now),now),"2027-01-04")
+
+    def test_identification_uses_observation_day_not_an_older_signal_close(self):
+        from momentum2 import evaluate
+        now=datetime(2026,11,30,22,tzinfo=timezone.utc)
+        state=initialize(now)
+        ranked={m:rank([dict(r,r1=.01)],m) for m in WEIGHTS for r in [rows()[0]]}
+        report=evaluate(state,[dict(rows()[0],r1=.01)],[],"2026-11-27",now,ranked)
+        entry=state["evaluation"]["T0"]
+        self.assertEqual(entry["first_identified"],"2026-11-30")
+        self.assertEqual(entry["first_signal_as_of"],"2026-11-27")
+        self.assertEqual(report["strongest_1m"][0]["first_observed_at"],now.isoformat())
+        self.assertEqual(report["strongest_1m"][0]["first_top20_observed_at"]["A"],now.isoformat())
+
+    def test_reused_share_count_respects_splits_and_never_crosses_issuers(self):
+        from momentum2_data import Market
+        from momentum_core_data import atomic_json
+        with tempfile.TemporaryDirectory() as root:
+            market=Market(root,datetime(2026,11,30,18,tzinfo=timezone.utc))
+            market.day="2026-11-27"
+            market.bars_by_day={market.day:{"TEST":[20,20,1000000]}}
+            market.splits=[dict(ticker="TEST",execution_date="2026-11-25",split_to=2,split_from=1)]
+            atomic_json(Path(root)/"momentum2-profiles"/"2026-11-24"/"TEST.json",
+                dict(ticker="TEST",type="CS",cik="1",price_as_of="2026-11-24",
+                     shares_as_of="2026-11-24",weighted_shares_outstanding=10000000))
+            profile=market.profile(dict(ticker="TEST",cik="1"))
+            self.assertEqual(profile["market_cap"],400000000)
+            self.assertEqual(profile["effective_split_factor"],2)
+            calls=[]
+            def fresh(path,params):
+                calls.append(path)
+                return dict(results=dict(ticker="TEST",type="CS",cik="2",market_cap=600000000))
+            market.client=SimpleNamespace(get=fresh)
+            profile=market.profile(dict(ticker="TEST",cik="2"))
+            self.assertEqual(profile["market_cap"],600000000)
+            self.assertEqual(len(calls),1)
+
+    def test_dividend_entitlement_uses_ex_date_shares_before_later_split(self):
+        from momentum2_portfolio import apply_events
+        now=datetime(2026,12,10,16,tzinfo=timezone.utc)
+        account=initialize(now)["accounts"]["A"]
+        account["holdings"]={"TEST":dict(quantity=10,first_session="2026-12-01",peak=20,cost_usd_per_share=20,cost_sek=2000)}
+        account["trades"]=[dict(ticker="TEST",quantity=10,side="BUY",session="2026-12-01",recorded_at="2026-12-01T16:00:00+00:00")]
+        market=SimpleNamespace(day="2026-12-09",
+            splits=[dict(id="S",ticker="TEST",execution_date="2026-12-10",split_from=1,split_to=2)],
+            dividends=[dict(id="D",ticker="TEST",ex_dividend_date="2026-12-08",cash_amount=1,currency="USD",pay_date="2026-12-10")])
+        apply_events(account,market,dict(usdsek=10,date="2026-12-10"),now)
+        claim=next(e for e in account["events"] if e["kind"]=="DIVIDEND_CLAIM")
+        payment=next(e for e in account["events"] if e["kind"]=="DIVIDEND_PAYMENT")
+        self.assertEqual(account["holdings"]["TEST"]["quantity"],20)
+        self.assertEqual(claim["amount_usd"],10)
+        self.assertEqual(payment["effective"],"2026-12-10")
+        self.assertAlmostEqual(payment["amount_sek"],99.75)
+
+    def test_historical_close_valuation_never_uses_a_later_currency_fix(self):
+        from momentum2_portfolio import mark,dated_fx
+        now=datetime(2026,12,2,16,tzinfo=timezone.utc)
+        account=initialize(now)["accounts"]["A"]
+        account["holdings"]={"TEST":dict(quantity=1)}
+        account["cash_sek"]=24800
+        fx=dict(usdsek=12,date="2026-12-02",rates={"2026-12-01":10,"2026-12-02":12})
+        mark(account,"2026-12-01",{"TEST":20},fx,now)
+        self.assertEqual(account["equity"][0]["fx"],10)
+        self.assertEqual(account["equity"][0]["nav_sek"],25000)
+        with self.assertRaises(DataBlocked):
+            dated_fx(dict(usdsek=12,date="2026-12-02"),"2026-12-01")
+
+    def test_private_report_encryption_round_trips_in_the_deployed_node_decoder(self):
+        import json,os,subprocess
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from momentum2_private import seal_report
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        private=key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()).decode()
+        public=key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo)
+        value={"paper_only":True,"ticker":"ISOLATED_TEST","price":23.45}
+        envelope=seal_report(value,public)
+        self.assertNotIn("ISOLATED_TEST",json.dumps(envelope))
+        script="let s='';process.stdin.on('data',x=>s+=x);process.stdin.on('end',()=>process.stdout.write(JSON.stringify(require('./api/momentum2').decryptEnvelope(JSON.parse(s)))));"
+        answer=subprocess.check_output(["node","-e",script],input=json.dumps(envelope),text=True,
+            env=dict(os.environ,MOMENTUM2_REPORT_PRIVATE_KEY=private))
+        self.assertEqual(json.loads(answer),value)
 
     def test_exact_weights_and_young_ipo_normalization(self):
         young=bars(70)
@@ -188,6 +291,7 @@ class CalendarAndExecutionTests(unittest.TestCase):
         self.assertIsNone(summary["daily_return_pct"])
         self.assertIsNone(summary["sharpe"])
         self.assertIsNone(summary["weekly_return_pct"])
+        self.assertIsNone(summary["max_drawdown_pct"])
 
     def test_protective_exit_can_be_planned_without_a_new_complete_universe(self):
         now=datetime.fromisoformat("2026-12-02T15:00:00+00:00")

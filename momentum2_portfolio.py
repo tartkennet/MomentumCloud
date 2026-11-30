@@ -65,6 +65,27 @@ def audit(state):
     return dict(status="PASS",models=3,live_approved=False,broker_orders_enabled=False)
 
 
+def dated_fx(fx,day):
+    rates=dict(fx.get("rates",{}))
+    rates[fx["date"]]=fx["usdsek"]
+    available=[d for d,v in rates.items() if d<=day and finite(v) and v>0]
+    if not available:
+        raise DataBlocked("VALUATION_FX_MISSING")
+    selected=max(available)
+    return dict(fx,date=selected,usdsek=rates[selected])
+
+
+def entitled_quantity(account,market,ticker,ex_day):
+    records=[dict(day=t["session"],phase=1,stamp=t["recorded_at"],quantity=t["quantity"] if t["side"]=="BUY" else -t["quantity"])
+             for t in account["trades"] if t["ticker"]==ticker and t["session"]<ex_day]
+    records += [dict(day=s["execution_date"],phase=0,stamp="",ratio=s["split_to"]/s["split_from"])
+                for s in market.splits if s["ticker"]==ticker and START<=s["execution_date"]<=ex_day]
+    quantity=0.
+    for record in sorted(records,key=lambda r:(r["day"],r["phase"],r["stamp"])):
+        quantity=quantity*record["ratio"] if record["phase"]==0 else quantity+record["quantity"]
+    return quantity
+
+
 def apply_events(account, market, fx, now):
     through = account["processed_through"] or START
     event_day=max(market.day,now.astimezone(NY).date().isoformat())
@@ -84,14 +105,15 @@ def apply_events(account, market, fx, now):
     for event in sorted(market.dividends,key=lambda e:e["ex_dividend_date"]):
         day,ticker = event["ex_dividend_date"],event["ticker"]
         key = "DIVIDEND:"+str(event.get("id") or digest(event))
-        if not START<=day<=event_day or day<through or ticker not in account["holdings"] or any(x["id"]==key for x in account["events"]):
+        if not START<=day<=event_day or day<through or any(x["id"]==key for x in account["events"]):
             continue
-        # A holding bought after its ex-date has no entitlement.
-        if account["holdings"][ticker]["first_session"]>=day:
+        # Reconstruct the ex-date opening position, including already sold shares.
+        quantity=entitled_quantity(account,market,ticker,day)
+        if quantity<=0:
             continue
         if event.get("currency","USD").upper()!="USD":
             raise DataBlocked("HELD_NON_USD_DIVIDEND")
-        amount = account["holdings"][ticker]["quantity"]*event["cash_amount"]
+        amount = quantity*event["cash_amount"]
         account["receivables"].append(dict(id=key,ticker=ticker,amount_usd=amount,pay_date=event.get("pay_date")))
         account["events"].append(dict(id=key,kind="DIVIDEND_CLAIM",ticker=ticker,amount_usd=amount,effective=day,recorded_at=now.isoformat(),sequence=-1))
     remaining = []
@@ -100,7 +122,8 @@ def apply_events(account, market, fx, now):
             amount = claim["amount_usd"]*fx["usdsek"]*(1-RULES["fx_fee"])
             account["cash_sek"] += amount
             account["events"].append(dict(id=claim["id"]+":PAY",kind="DIVIDEND_PAYMENT",ticker=claim["ticker"],
-                amount_sek=amount,fx=fx["usdsek"],fx_date=fx["date"],recorded_at=now.isoformat(),sequence=-1))
+                amount_sek=amount,fx=fx["usdsek"],fx_date=fx["date"],effective=claim["pay_date"],
+                fx_fee_sek=claim["amount_usd"]*fx["usdsek"]*RULES["fx_fee"],recorded_at=now.isoformat(),sequence=-1))
         else:
             remaining.append(claim)
     account["receivables"] = remaining
@@ -124,6 +147,10 @@ def commit(account, ranked, nav, fx, day, now, reason, forced=(), protective_onl
     lookup = {r["ticker"]:r for r in targets}
     orders = []
     monthly = account["decision_month"]!=month
+    sector_values=defaultdict(float)
+    for ticker,holding in account["holdings"].items():
+        if ticker in lookup:
+            sector_values[holding["sector"]]+=holding["quantity"]*lookup[ticker]["price"]*fx["usdsek"]
     for ticker,holding in account["holdings"].items():
         quantity = math.floor(holding["quantity"]+1e-8)
         row = lookup.get(ticker)
@@ -131,13 +158,20 @@ def commit(account, ranked, nav, fx, day, now, reason, forced=(), protective_onl
             desired = 0
         elif trim_ratio<1:
             desired = max(1,math.ceil(quantity*trim_ratio))
-        elif row and holding["quantity"]*row["price"]*fx["usdsek"]>nav*.25:
+        elif row and (holding["quantity"]*row["price"]*fx["usdsek"]>nav*.25 or
+                      sector_values[holding["sector"]]>nav*RULES["max_sector_weight"]):
             desired = min(quantity,amounts.get(ticker,quantity))
         else:
             # Small rank/weight drift does not force the sale of winners.
             desired = quantity
         if quantity>desired:
-            orders.append(dict(ticker=ticker,side="SELL",quantity=quantity-desired,reason=forced.get(ticker,reason) if isinstance(forced,dict) else reason,
+            exit_reason=forced.get(ticker,reason) if isinstance(forced,dict) else reason
+            if ticker not in forced and trim_ratio>=1 and row:
+                if holding["quantity"]*row["price"]*fx["usdsek"]>nav*.25:
+                    exit_reason="POSITION_CONCENTRATION_REBALANCE"
+                elif sector_values[holding["sector"]]>nav*RULES["max_sector_weight"]:
+                    exit_reason="SECTOR_CONCENTRATION_REBALANCE"
+            orders.append(dict(ticker=ticker,side="SELL",quantity=quantity-desired,reason=exit_reason,
                                score=row["score"] if row else None))
     for row in targets:
         ticker = row["ticker"]
@@ -261,24 +295,26 @@ def mark(account, day, prices, fx, now):
     # Fills observed after this close must not be valued backwards at that close.
     if any(t["session"]>day for t in account["trades"]) or any(e.get("effective","")>day for e in account["events"]):
         return
+    fx=dated_fx(fx,day)
     valuation = value(account,prices,fx["usdsek"])
     from momentum2_data import calendar
     sessions=calendar(now)["sessions"]
     previous=account["equity"][-1]["date"] if account["equity"] else None
     gap=sum((previous<d<=day) if previous else (START<=d<=day) for d in sessions)>1
     account["equity"].append(dict(date=day,gap_before=gap,observed_at=now.isoformat(),fx=fx["usdsek"],fx_date=fx["date"],
-        **valuation,fees_sek=sum(t["fees_sek"] for t in account["trades"]),
+        **valuation,fees_sek=sum(t["fees_sek"] for t in account["trades"])+sum(e.get("fx_fee_sek",0) for e in account["events"] if e["kind"]=="DIVIDEND_PAYMENT"),
         invested_pct=100*valuation["stock_sek"]/valuation["nav_sek"]))
 
 
 def statistics_for(account):
     equity = account["equity"]
     trades = account["trades"]
+    dividend_fx_fees=sum(e.get("fx_fee_sek",0) for e in account["events"] if e["kind"]=="DIVIDEND_PAYMENT")
     result = dict(total_return_pct=None,daily_change_sek=None,daily_return_pct=None,weekly_return_pct=None,monthly_return_pct=None,year_return_pct=None,
                   annualized_return_pct=None,max_drawdown_pct=None,sharpe=None,sortino=None,volatility_pct=None,
                   winning_trades_pct=None,average_win_sek=None,average_loss_sek=None,
-                  trade_costs_sek=sum(t["fees_sek"] for t in trades),
-                  fx_costs_sek=sum(t["cost_breakdown_usd"]["fx"]*t["fx_usdsek"] for t in trades),
+                  trade_costs_sek=sum(t["fees_sek"] for t in trades)+dividend_fx_fees,
+                  fx_costs_sek=sum(t["cost_breakdown_usd"]["fx"]*t["fx_usdsek"] for t in trades)+dividend_fx_fees,
                   turnover_pct=sum(t["notional_sek"] for t in trades)/INITIAL_SEK*100,sessions=len(equity),
                   closed_lots=0,rf_convention="ZERO_RF_EXPLICIT",sample_warning=None)
     if not equity:
@@ -336,5 +372,5 @@ def statistics_for(account):
                       average_win_sek=statistics.fmean(wins) if wins else None,
                       average_loss_sek=statistics.fmean(losses) if losses else None)
     if not contiguous:
-        result.update(sample_warning="Missing observed sessions prevent contiguous daily risk ratios.")
+        result.update(max_drawdown_pct=None,sample_warning="Missing observed sessions prevent a complete drawdown series and contiguous daily risk ratios.")
     return result

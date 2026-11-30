@@ -60,3 +60,5 @@ nav a[aria-current=page] { font-weight:750; }
 }
 
 .card p, .card dd, .card a, .card summary { overflow-wrap:anywhere; }
+
+#positions, #pending, #exclusions, #examples, #evaluation, #capital-preview, #backtest, #sources { max-width:100%; overflow-x:auto; }
