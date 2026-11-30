@@ -1,0 +1,177 @@
+name: MomentumCloud 2 automated paper portfolios
+run-name: Momentum 2 ${{ github.event_name }} ${{ github.run_attempt }}
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, momentumcloud-2-20261201]
+    paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2.py','tests/momentum2.test.js','.github/workflows/momentum2.yml','docs/MOMENTUM2_PROTOCOL.md']
+  schedule:
+    - cron: '7,27,47 0-22 * * 1-6'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: momentumcloud-2-paper-and-inputs
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt playwright==1.56.0
+      - name: Verify portfolio rules, clock, split returns, fees, no lookahead and no duplicate trades
+        run: |
+          python -m py_compile momentum2.py momentum2_data.py momentum2_strategy.py momentum2_portfolio.py momentum2_publish.py momentum2_replay.py
+          python -m unittest discover -s tests -p test_momentum2.py -v
+          node --check public/momentum2.js
+          node --test tests/momentum2.test.js
+      - name: Mobile and desktop dashboard verification with isolated inputs
+        run: python momentum2_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Momentum2_browser_checks
+          path: momentum2_browser_checks/
+          retention-days: 7
+  paper:
+    needs: verify
+    permissions:
+      contents: write
+      actions: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      PYTHONUNBUFFERED: '1'
+      GH_TOKEN: ${{ github.token }}
+      POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+      FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt playwright==1.56.0
+      - name: Restore accepted state and hash-verified durable inputs
+        run: |
+          mkdir -p momentum2_previous momentum2_output momentum2_restore
+          python - <<'PY'
+          import json,subprocess,hashlib,os
+          from pathlib import Path
+          repo=os.environ['GITHUB_REPOSITORY']
+          def git(*args):return subprocess.check_output(['git',*args],text=True).strip()
+          def gh(*args):subprocess.run(['gh',*args,'--repo',repo],check=True,timeout=180)
+          branch='momentum2-observed-snapshots'
+          if git('ls-remote','--heads','origin','refs/heads/'+branch):
+              git('fetch','--no-tags','origin','refs/heads/'+branch)
+              for source,dest in [('momentum2-state.json','state.json'),('public/data/momentum2.json','report.json')]:
+                  Path('momentum2_previous/'+dest).write_text(git('show','FETCH_HEAD:'+source))
+              meta=json.loads(git('show','FETCH_HEAD:momentum2-current-manifest.json'))
+              release='momentum2-paper-inputs-v1'
+          else:
+              git('fetch','--no-tags','origin','refs/heads/best-v2-observed-snapshots')
+              meta=json.loads(git('show','FETCH_HEAD:best-v2-current-manifest.json'))
+              release='best-v2-paper-inputs-v1'
+          gh('release','download',release,'--pattern',meta['cache_asset'],'--output','momentum2_restore/cache.sealed')
+          assert hashlib.sha256(Path('momentum2_restore/cache.sealed').read_bytes()).hexdigest()==meta['cache_sha256']
+          Path('momentum2_restore/prior-manifest.json').write_text(json.dumps(meta))
+          PY
+          python cache_momentum_inputs.py unseal --sealed momentum2_restore/cache.sealed --cache-dir .momentum2_market_cache
+      - uses: actions/cache/restore@v4
+        with:
+          path: momentum2_recovery
+          key: momentum2-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: momentum2-inputs-
+      - name: Stop archived paper schedulers before the new cohort
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json,subprocess,os,time
+          from pathlib import Path
+          prior=Path('momentum2_previous/state.json')
+          if prior.exists() and json.loads(prior.read_text()).get('archive'):raise SystemExit(0)
+          repo=os.environ['GITHUB_REPOSITORY']
+          legacy={'best_v2_user.yml','momentum_best_v2.yml','momentum10_best.yml','quality_forward.yml','core_portfolio_forward.yml','h3_display.yml','momentum_core.yml'}
+          cancelled=[]
+          for status in ('queued','in_progress','pending','waiting'):
+              raw=subprocess.check_output(['gh','api','repos/'+repo+'/actions/runs?status='+status+'&per_page=100'],text=True)
+              for run in json.loads(raw)['workflow_runs']:
+                  if run.get('path','').split('/')[-1] not in legacy:continue
+                  if str(run['id'])==os.environ['GITHUB_RUN_ID']:continue
+                  result=subprocess.run(['gh','api','-X','POST','repos/'+repo+'/actions/runs/'+str(run['id'])+'/cancel'],capture_output=True,text=True)
+                  if result.returncode==0:cancelled.append(run['id'])
+          print('ARCHIVED_AUTOMATIC_RUNS_CANCELLED',cancelled,flush=True)
+          Path('momentum2_output/legacy-cancellation.json').write_text(json.dumps({'cancelled_runs':cancelled}))
+          PY
+      - name: Resume verified incremental collection from a prior attempt
+        run: |
+          if test -f momentum2_recovery/cache.sealed; then
+            python cache_momentum_inputs.py unseal --sealed momentum2_recovery/cache.sealed --cache-dir .momentum2_market_cache
+          fi
+      - name: Screen the dated full US universe and process all three paper portfolios
+        run: |
+          budget=2100
+          if test "$GITHUB_REF" != refs/heads/main; then budget=150; fi
+          python momentum2.py --cache .momentum2_market_cache --previous momentum2_previous --output momentum2_output --budget "$budget"
+          python momentum2_replay.py --cache .momentum2_market_cache --output momentum2_output/backtest.json
+      - name: Preserve incremental raw inputs after success or source failure
+        if: always()
+        run: |
+          mkdir -p momentum2_recovery
+          python cache_momentum_inputs.py seal --cache-dir .momentum2_market_cache --sealed momentum2_recovery/cache.sealed
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: momentum2_recovery
+          key: momentum2-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Momentum2_verified_report
+          path: momentum2_output/
+          retention-days: 30
+      - name: Keep two durable encrypted input copies before compare-and-swap publication
+        if: success() && github.ref == 'refs/heads/main'
+        run: |
+          python - <<'PY'
+          import json,hashlib,os,shutil,subprocess
+          from pathlib import Path
+          repo=os.environ['GITHUB_REPOSITORY']
+          def gh(*args):return subprocess.run(['gh',*args,'--repo',repo],capture_output=True,text=True,check=True,timeout=180).stdout
+          prior=json.loads(Path('momentum2_restore/prior-manifest.json').read_text())
+          slot=1-prior.get('cache_slot',1)
+          name='momentum2_cache_'+str(slot)+'.sealed'
+          target=Path('momentum2_restore')/name
+          shutil.copyfile('momentum2_recovery/cache.sealed',target)
+          result=subprocess.run(['gh','release','view','momentum2-paper-inputs-v1','--repo',repo,'--json','isDraft'],capture_output=True,text=True,timeout=60)
+          if result.returncode:
+              if 'release not found' not in result.stderr.lower():raise RuntimeError('CANNOT_VERIFY_INPUT_RELEASE')
+              gh('release','create','momentum2-paper-inputs-v1','--draft','--title','Momentum 2 encrypted inputs','--notes','Private licensed incremental raw inputs for the personal paper cohort.')
+          else:assert json.loads(result.stdout)['isDraft']
+          gh('release','upload','momentum2-paper-inputs-v1',str(target),'--clobber')
+          meta=dict(run=os.environ['GITHUB_RUN_ID'],attempt=os.environ['GITHUB_RUN_ATTEMPT'],source_commit=os.environ['GITHUB_SHA'],
+              cache_slot=slot,cache_asset=name,cache_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
+              live_approved=False,broker_orders_enabled=False)
+          Path('momentum2_manifest.json').write_text(json.dumps(meta))
+          PY
+          python momentum2_publish.py --folder momentum2_output --manifest momentum2_manifest.json
+      - name: Verify published dashboard and API after publication
+        if: success() && github.ref == 'refs/heads/main'
+        run: python momentum2_verify_production.py
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/main'
+        with:
+          name: Momentum2_production_verification
+          path: momentum2_production_checks/
+          retention-days: 30

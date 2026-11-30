@@ -1,15 +1,8 @@
 name: Refresh separate BEST Nov 9 hypothetical marks
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
   # One-time close refresh when this workflow is explicitly updated after publication.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/best-v2-reconstruction-marks.yml']
-  schedule:
-    # 22:20 Europe/Stockholm, winter UTC+1 and summer UTC+2.
-    # UTC cron does not automatically account for daylight-saving time.
-    - cron: '20 20 * * 1-5'
-    - cron: '20 21 * * 1-5'
 permissions:
   contents: write
 concurrency:

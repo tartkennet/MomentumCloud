@@ -1,9 +1,7 @@
 name: Momentum10 v2 retention and close-stop research
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths: ['research_momentum10_v2.py', 'audit_momentum10_v2.py', 'run_momentum10_v2.py', 'docs/MOMENTUM10_V2_PROTOCOL_20261031.md', 'tests/test_momentum10_v2.py', 'tests/test_momentum10_fx.py', 'research_momentum10_fx.py', '.github/workflows/momentum10_v2.yml']
 permissions:
   # Draft release download requires repository push scope; original releases
   # are strictly read-only. Results use a NEW unique draft tag.

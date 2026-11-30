@@ -1,0 +1,128 @@
+{
+  "schema_version": 2,
+  "version": "momentumcloud-2.0-20261201",
+  "start_date": "2026-12-01",
+  "initial_sek": 25000,
+  "mode": "PAPER_ONLY",
+  "live_approved": false,
+  "broker_orders_enabled": false,
+  "status": "PRESTART",
+  "last_success_at": null,
+  "accounts": {
+    "A": {
+      "model": "A",
+      "name": "Balanserat momentum",
+      "nav_sek": 25000,
+      "cash_sek": 25000,
+      "stock_sek": 0,
+      "claims_sek": 0,
+      "positions": [],
+      "trades": [],
+      "curve": [],
+      "statistics": {
+        "sessions": 0,
+        "total_return_pct": null,
+        "sharpe": null,
+        "sortino": null,
+        "max_drawdown_pct": null
+      },
+      "cash_pct": 100,
+      "exposure_target": 1,
+      "pending": null,
+      "cash_reason": "PRESTART",
+      "last_attempt": null
+    },
+    "B": {
+      "model": "B",
+      "name": "Offensivt momentum",
+      "nav_sek": 25000,
+      "cash_sek": 25000,
+      "stock_sek": 0,
+      "claims_sek": 0,
+      "positions": [],
+      "trades": [],
+      "curve": [],
+      "statistics": {
+        "sessions": 0,
+        "total_return_pct": null,
+        "sharpe": null,
+        "sortino": null,
+        "max_drawdown_pct": null
+      },
+      "cash_pct": 100,
+      "exposure_target": 1,
+      "pending": null,
+      "cash_reason": "PRESTART",
+      "last_attempt": null
+    },
+    "C": {
+      "model": "C",
+      "name": "Klassiskt momentum",
+      "nav_sek": 25000,
+      "cash_sek": 25000,
+      "stock_sek": 0,
+      "claims_sek": 0,
+      "positions": [],
+      "trades": [],
+      "curve": [],
+      "statistics": {
+        "sessions": 0,
+        "total_return_pct": null,
+        "sharpe": null,
+        "sortino": null,
+        "max_drawdown_pct": null
+      },
+      "cash_pct": 100,
+      "exposure_target": 1,
+      "pending": null,
+      "cash_reason": "PRESTART",
+      "last_attempt": null
+    }
+  },
+  "screening": {},
+  "rankings": {
+    "A": [],
+    "B": [],
+    "C": []
+  },
+  "top50": {
+    "A": [],
+    "B": [],
+    "C": []
+  },
+  "benchmarks": {
+    "S&P 500 Total Return": {
+      "status": "AWAITING_START_DATE",
+      "curve": []
+    },
+    "Nasdaq 100 Total Return": {
+      "status": "AWAITING_START_DATE",
+      "curve": []
+    }
+  },
+  "evaluation": {},
+  "archive": null,
+  "errors": [
+    "INITIAL_SCREEN_PENDING"
+  ],
+  "source_capabilities": {
+    "intraday": "BLOCKED_MASSIVE_HTTP_403_NO_ALTERNATE_KEY"
+  },
+  "historical_backtest": {
+    "status": "DATA_BLOCKED",
+    "models": {
+      "A": {
+        "metrics": null
+      },
+      "B": {
+        "metrics": null
+      },
+      "C": {
+        "metrics": null
+      }
+    },
+    "limitations": [
+      "Daterat historiskt universum, börsvärden och totalavkastningsindex behöver verifieras."
+    ]
+  }
+}

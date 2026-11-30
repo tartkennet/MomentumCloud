@@ -1,8 +1,7 @@
 name: BEST v2 read-only SEC transport probe
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
-  pull_request:
-    paths: ['best_v2_sec_probe.py', '.github/workflows/best_v2_sec_probe.yml']
 permissions:
   contents: read
 jobs:

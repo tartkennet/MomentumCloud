@@ -1,20 +1,8 @@
 name: Fixed Core risk research
 
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'research_core_stop.py'
-      - 'research_core_trailing.py'
-      - 'run_core_risk_research.py'
-      - 'audit_core_risk_research.py'
-      - 'tests/test_core_stop_research.py'
-      - 'tests/test_core_trailing_research.py'
-      - 'docs/CORE_STOP10_PROTOCOL_20261029.md'
-      - 'docs/CORE_RISK_V2_PROTOCOL_20261029.md'
-      - '.github/workflows/core_risk_research.yml'
-
 permissions:
   contents: write
   actions: read

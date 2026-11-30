@@ -1,9 +1,7 @@
 name: Read-only H3 portfolio review
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths: ['audit_h3_portfolio.py', '.github/workflows/h3_portfolio_review.yml']
 permissions:
   # GitHub draft releases require a token with repository push access even for
   # downloads. Every release operation below is read-only; nothing is uploaded.

@@ -1,9 +1,7 @@
 name: Separate Stocks10 whole-lot research
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths: ['research_stocks10.py', 'audit_stocks10.py', 'run_stocks10_research.py', 'docs/STOCKS10_PROTOCOL_20261031.md', '.github/workflows/stocks10_research.yml']
 permissions:
   # Draft release download requires repository push scope; original releases
   # are strictly read-only. Results use a NEW unique draft tag.

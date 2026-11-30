@@ -1,15 +1,7 @@
 name: Quality and Earnings prospective paper
+# Archived automatic strategy. Manual reproduction remains available.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['quality_*.py','run_quality_forward.py','collect_quality.py','publish_quality.py','verify_quality_readiness.py','avanza10_snapshot.py','avanza10_forward.py','avanza10_capital.py','audit_avanza10.py','docs/QUALITY_EARNINGS_PROTOCOL_20261031.md','.github/workflows/quality_forward.yml']
-  pull_request:
-    branches: [main]
-    paths: ['quality_*.py','run_quality_forward.py','publish_quality.py','verify_quality_readiness.py','avanza10_snapshot.py','avanza10_forward.py','avanza10_capital.py','audit_avanza10.py','.github/workflows/quality_forward.yml','tests/test_quality*.py','tests/test_avanza10*.py']
-  schedule:
-    - cron: '17 8,22 * * 1-5'
-    - cron: '47 14,15 * * 1-5'
 permissions:
   contents: write
   actions: read
