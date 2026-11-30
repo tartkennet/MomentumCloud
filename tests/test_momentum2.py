@@ -89,6 +89,29 @@ class SignalTests(unittest.TestCase):
         self.assertEqual(entry["first_signal_as_of"],"2026-11-27")
         self.assertEqual(report["strongest_1m"][0]["first_top20_observed_at"]["A"],now.isoformat())
 
+    def test_reused_share_count_respects_splits_and_never_crosses_issuers(self):
+        from momentum2_data import Market
+        from momentum_core_data import atomic_json
+        with tempfile.TemporaryDirectory() as root:
+            market=Market(root,datetime(2026,11,30,18,tzinfo=timezone.utc))
+            market.day="2026-11-27"
+            market.bars_by_day={market.day:{"TEST":[20,20,1000000]}}
+            market.splits=[dict(ticker="TEST",execution_date="2026-11-25",split_to=2,split_from=1)]
+            atomic_json(Path(root)/"momentum2-profiles"/"2026-11-24"/"TEST.json",
+                dict(ticker="TEST",type="CS",cik="1",price_as_of="2026-11-24",
+                     shares_as_of="2026-11-24",weighted_shares_outstanding=10000000))
+            profile=market.profile(dict(ticker="TEST",cik="1"))
+            self.assertEqual(profile["market_cap"],400000000)
+            self.assertEqual(profile["effective_split_factor"],2)
+            calls=[]
+            def fresh(path,params):
+                calls.append(path)
+                return dict(results=dict(ticker="TEST",type="CS",cik="2",market_cap=600000000))
+            market.client=SimpleNamespace(get=fresh)
+            profile=market.profile(dict(ticker="TEST",cik="2"))
+            self.assertEqual(profile["market_cap"],600000000)
+            self.assertEqual(len(calls),1)
+
     def test_exact_weights_and_young_ipo_normalization(self):
         young=bars(70)
         m=metrics(young,[],[],young[-1]["date"])

@@ -215,13 +215,17 @@ class Market:
     def profile(self, record):
         ticker = record["ticker"]
         path = self.root/"momentum2-profiles"/self.day/(ticker+".json")
-        if path.exists():
-            result = read_json(path)
+        cached=read_json(path) if path.exists() else None
+        same_issuer=lambda p:p.get("ticker")==ticker and str(p.get("cik","")).zfill(10)==str(record.get("cik","")).zfill(10) and p.get("type")=="CS"
+        if cached and same_issuer(cached):
+            result=cached
         else:
             # Shares outstanding can be reused for at most seven calendar days,
             # with a newly dated close and an explicit estimate label.
             prior = sorted((self.root/"momentum2-profiles").glob("*/"+ticker+".json"))
             old = read_json(prior[-1]) if prior else None
+            if old and not same_issuer(old):
+                old=None
             if old and not 0<=(datetime.fromisoformat(self.day)-datetime.fromisoformat(old.get("shares_as_of",old["price_as_of"]))).days<=7:
                 old = None
             if old and 0<=(datetime.fromisoformat(self.day)-datetime.fromisoformat(old.get("shares_as_of",old["price_as_of"]))).days<=7:
@@ -230,8 +234,11 @@ class Market:
                 if not finite(shares) or shares<=0:
                     old = None
                 else:
-                    result["market_cap"] = shares*self.bars_by_day[self.day][ticker][1]
-                    result.update(price_as_of=self.day, market_cap_basis="DATED_CLOSE_X_RECENT_REPORTED_SHARES")
+                    factor=math.prod(s["split_to"]/s["split_from"] for s in self.splits
+                                     if s["ticker"]==ticker and old["shares_as_of"]<s["execution_date"]<=self.day)
+                    result["market_cap"] = shares*factor*self.bars_by_day[self.day][ticker][1]
+                    result.update(price_as_of=self.day,market_cap_basis="DATED_CLOSE_X_RECENT_REPORTED_SHARES_AND_EFFECTIVE_SPLITS",
+                                  effective_split_factor=factor)
             if not old:
                 self.budget()
                 body = self.client.get("/v3/reference/tickers/"+ticker, {"date":self.day})
