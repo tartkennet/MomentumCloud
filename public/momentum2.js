@@ -104,7 +104,8 @@ function render(){
   $('invested').textContent=(a.positions?.length||0)+' av 10 innehav · kassa '+pct(a.cash_pct);
   $('positions').innerHTML=a.positions?.length?table(['Aktie','Antal','Värde','Utveckling','Poäng','Exitnivå USD'],a.positions.map(p=>[esc(p.ticker),esc(p.quantity),esc(kr(p.value_sek)),esc(pct(p.return_pct)),number(p.score),number(p.exit_level)])):'<p>Portföljen har inga bokförda aktieköp ännu.</p>';
   $('coverage').innerHTML=cards([['Totalt universum',number(c.total,0)],['Faktiskt analyserade',number(c.analyzed,0)],['Kvalificerade',number(c.qualified,0)],['Exkluderade',number(c.excluded,0)]]);
-  $('scope').textContent=c.scope||'Den första breda screeningen pågår. Saknade antal ersätts med streck.';
+  $('scope').textContent=(c.scope||'Den första breda screeningen pågår. Saknade antal ersätts med streck.')+
+    (Number.isFinite(c.unresolved_inputs)?' · '+c.unresolved_inputs+' poster har olösta datakrav. Verifierade bolagsprofiler '+number(c.profile_resolved,0)+' av '+number(c.profile_candidates,0)+'.':'');
   $('model-cards').innerHTML=Object.entries(data.accounts||{}).map(([m,v])=>'<article class="card"><p class="eyebrow">MODELL '+esc(m)+'</p><h2>'+esc(v.name)+'</h2><dl>'+
     fact('Portföljvärde',kr(v.nav_sek))+fact('Totalavkastning',pct(v.statistics?.total_return_pct))+fact('Investerat kapital',pct(Number.isFinite(v.cash_pct)?100-v.cash_pct:null))+
     fact('Målexponering',pct(v.exposure_target*100))+fact('Bokförda köp och sälj',String(v.trades?.length||0))+'</dl></article>').join('');

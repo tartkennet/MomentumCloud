@@ -174,6 +174,7 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
             next_rebalance="FIRST_REGULAR_SESSION_EACH_MONTH",
             cash_reason="PRESTART" if now.astimezone(NY).date().isoformat()<START else
                 "EXECUTION_DATA_BLOCKED" if account["attempts"] and account["attempts"][-1].get("errors") else
+                "SCREENING_DATA_INCOMPLETE" if errors else
                 "NO_POSITIVE_3M_CANDIDATES" if not any(r.get("r63",0)>0 for r in rankings[model]) else
                 "PARTIALLY_INVESTED_OR_PENDING_WHOLE_SHARES")
     slim = lambda row:{k:v for k,v in row.items() if k!="return_series63"}
