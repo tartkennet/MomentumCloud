@@ -13,7 +13,7 @@ def main():
     report["delivery"]={"verified":True}
     report["generated_at"]="2026-11-30T22:00:00+00:00"
     fixture=[dict(ticker="TEST"+str(i).zfill(3),name="Isolerad testaktie",price=20,r21=.1,r63=.2,r126=.3,r252=.4,
-        relative_strength_63=.1,vol63=.2,volume_ratio=1.1,drawdown_from_high=-.03,sector="Test",score=100-i,rank=i+1)
+        relative_strength_63=.1,vol63=.2,volume_ratio=1.1,drawdown_from_high=-.03,sector="Test "+str(i//3),score=100-i,rank=i+1)
         for i in range(60)]
     report["rankings"]={m:fixture[:50] for m in ("A","B","C")}
     report["fx"]=dict(usdsek=10.,date="2026-11-30",source="ISOLATED_TEST")
@@ -58,9 +58,11 @@ def main():
                 page.locator("#rank-model").select_option("B")
                 page.wait_for_function("document.querySelectorAll('#rank-table tbody tr').length===60")
                 page.locator("nav [data-tab=models]").click()
-                page.locator("#capital").fill("1000")
+                page.locator("#capital").fill("100")
                 page.locator("#capital-form button").click()
-                assert "INVEST" not in page.locator("#capital-preview").inner_text().upper()
+                assert "kapitalunderskott" in page.locator("#capital-preview").inner_text()
+                assert page.locator("#capital-preview tbody tr").count()==10
+                assert all(int(x)>0 for x in page.locator("#capital-preview tbody tr td:nth-child(2)").all_text_contents())
                 page.locator("nav [data-tab=overview]").click()
                 page.screenshot(path=str(out/("mobile-"+str(width)+".png")),full_page=True)
                 assert not errors,errors

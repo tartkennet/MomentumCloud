@@ -87,17 +87,33 @@ function capitalPreview(){
   if(!Number.isFinite(capital)||capital<=0||!Number.isFinite(fx)||fx<=0){$('capital-preview').textContent='Inväntar verifierat urval och valutakurs.';return;}
   const sectors=new Map(),rows=[];
   for(const row of ranked){
+    if(!Number.isFinite(row.score)||row.r63<=0||(sectors.get(row.sector)||0)>=3)continue;
     const p=row.price*fx*1.03;
-    if(!Number.isFinite(row.score)||row.r63<=0||p>capital*.20||(sectors.get(row.sector)||0)>=3)continue;
-    const max=Math.max(1,Math.floor(capital*.10/(p*1.0065+fx)));
-    rows.push({ticker:row.ticker,quantity:max,reserve:max*p+Math.max(fx,max*p*.0025)+max*p*.004});
+    if(!Number.isFinite(p)||p<=0)continue;
+    rows.push({ticker:row.ticker,quantity:1,price:p});
     sectors.set(row.sector,(sectors.get(row.sector)||0)+1);
     if(rows.length===10)break;
   }
-  const total=rows.reduce((s,r)=>s+r.reserve,0);
-  $('capital-preview').innerHTML='<p>'+rows.length+' planeringsbara positioner · köpreserv '+esc(kr(total))+
-    ' · skillnad mot kapital '+esc(kr(capital-total))+'</p>'+table(['Aktie','Hela aktier','Köpreserv'],rows.map(r=>[esc(r.ticker),esc(r.quantity),esc(kr(r.reserve))]));
+  const reserve=r=>r.quantity*r.price+Math.max(fx,r.quantity*r.price*.0025)+r.quantity*r.price*.004;
+  const minimum=rows.reduce((sum,r)=>sum+reserve(r),0);
+  const budget=Math.max(capital,minimum);
+  for(const row of rows)row.quantity=Math.max(1,Math.floor((budget/10-fx)/(row.price*1.0065)));
+  let total=rows.reduce((sum,r)=>sum+reserve(r),0);
+  while(total>budget+.001){
+    const row=rows.filter(r=>r.quantity>1).sort((a,b)=>b.quantity*b.price-a.quantity*a.price)[0];
+    if(!row)break;
+    row.quantity=Math.max(1,row.quantity-Math.max(1,Math.ceil((total-budget)/(row.price*1.004))));
+    total=rows.reduce((sum,r)=>sum+reserve(r),0);
+  }
+  const incomplete=data.screening?.complete!==true||data.screening?.profile_coverage<.90;
+  $('capital-preview').innerHTML=(incomplete?'<p>Preliminärt delurval: hela screeningen återstår.</p>':'')+
+    '<p>'+rows.length+' rankade positioner · minst en hel aktie per position: '+esc(kr(minimum))+
+    ' · föreslagen köpreserv '+esc(kr(total))+' · kapitalunderskott '+esc(kr(Math.max(0,minimum-capital)))+
+    ' · kvarvarande kassa '+esc(kr(Math.max(0,capital-total)))+'</p>'+
+    table(['Aktie','Hela aktier','Köpreserv'],rows.map(r=>[esc(r.ticker),esc(r.quantity),esc(kr(reserve(r)))]))+
+    '<p class="caption">Beloppen inkluderar courtage, valuta, exekveringskostnad och 3 procents kursmarginal. Ett underskott tar inte bort aktier ur denna kapitalplan. Kontonas faktiska affärer följer sin bokförda kassa och riskgränser.</p>';
 }
+
 function render(){
   const a=data.accounts?.A||{},s=a.statistics||{},c=data.screening||{};
   $('status').textContent=data.delivery?.verified?(data.status==='PRESTART'?'START 1 DECEMBER · PAPER ONLY':data.status==='DATA_BLOCKED'?'DATA BLOCKED':data.status==='PAPER_ACTIVE'?'PAPER ACTIVE':'PAPER · VÄNTAR PÅ KÖPKURSER'):'VERIFIERAD JOURNAL SAKNAS';
