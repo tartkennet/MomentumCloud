@@ -6,13 +6,19 @@ const kr=n=>Number.isFinite(n)?number(n)+' kr':'—';
 const pct=n=>Number.isFinite(n)?number(n)+' %':'—';
 const time=value=>Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat('sv-SE',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Stockholm'}).format(new Date(value)):'—';
 const table=(heads,rows)=>rows.length?'<table><thead><tr>'+heads.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p class="caption">Inga observationer att visa.</p>';
-function responsiveTable(heads, rows){
+function responsiveTable(heads, rows, extraClass=''){
   if(!rows.length)return table(heads,rows);
-  return '<table class="responsive-table" role="table"><thead role="rowgroup"><tr role="row">'+
+  return '<table class="responsive-table '+extraClass+'" role="table"><thead role="rowgroup"><tr role="row">'+
     heads.map(label=>'<th scope="col" role="columnheader">'+esc(label)+'</th>').join('')+
     '</tr></thead><tbody role="rowgroup">'+rows.map(row=>'<tr role="row">'+row.map((cell,index)=>
       '<td role="cell"><span class="mobile-label" aria-hidden="true">'+esc(heads[index])+'</span><span class="cell-value">'+cell+'</span></td>'
     ).join('')+'</tr>').join('')+'</tbody></table>';
+}
+const signed=(value,format)=>esc((value>0?'+':'')+format(value));
+function performance(value, change){
+  const direction=Number.isFinite(value)?(value>0?'gain':value<0?'loss':'neutral'):'neutral';
+  return '<span class="holding-performance '+direction+'">'+signed(value,pct)+
+    (Number.isFinite(change)?'<small>'+signed(change,kr)+'</small>':'')+'</span>';
 }
 const fact=(name,value)=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(value)+'</dd></div>';
 let data={accounts:{},top50:{},rankings:{},screening:{},errors:[]};
@@ -138,10 +144,11 @@ function render(){
   $('invested').textContent=(a.positions?.length||0)+' av 10 innehav · kassa '+pct(a.cash_pct);
   const delayed=p=>p.price_delayed||(
     p.price_source&&p.price_source!=='Massive daily close'&&Date.now()-Date.parse(p.price_as_of)>900000);
-  const positions=v=>responsiveTable(['Aktie','Antal','Kurs USD','Inköp USD','Värde','Idag','Sedan köp','Valutapåverkan','Poäng','Exitnivå USD'],(v.positions||[]).map(p=>[
-    esc(p.ticker),esc(p.quantity),number(p.price_usd)+'<small>'+esc(time(p.price_as_of))+(delayed(p)?' · fördröjd':'')+'</small>',
-    number(p.purchase_price_usd),esc(kr(p.value_sek)),esc(kr(p.daily_change_sek)+' · '+pct(p.daily_return_pct)),
-    esc(pct(p.return_pct)),esc(kr(p.fx_effect_sek)),number(p.score),number(p.exit_level)]));
+  const positions=v=>responsiveTable(['Bolag','Idag','Sedan köp','Antal','Kurs USD','Inköp USD','Värde','Valutapåverkan','Poäng','Exitnivå USD'],(v.positions||[]).map(p=>[
+    '<strong class="holding-name">'+esc(p.name||p.ticker)+'</strong>'+(p.name&&p.name!==p.ticker?'<small>'+esc(p.ticker)+'</small>':''),
+    performance(p.daily_return_pct,p.daily_change_sek),performance(p.return_pct),
+    esc(p.quantity),number(p.price_usd)+'<small>'+esc(time(p.price_as_of))+(delayed(p)?' · fördröjd':'')+'</small>',
+    number(p.purchase_price_usd),esc(kr(p.value_sek)),esc(kr(p.fx_effect_sek)),number(p.score),number(p.exit_level)]),'holdings-table');
   $('positions').innerHTML=positions(a);
   $('coverage').innerHTML=cards([['Totalt universum',number(c.total,0)],['Faktiskt analyserade',number(c.analyzed,0)],['Kvalificerade',number(c.qualified,0)],['Exkluderade',number(c.excluded,0)]]);
   $('scope').textContent=(c.scope||'Den första breda screeningen pågår. Saknade antal ersätts med streck.')+

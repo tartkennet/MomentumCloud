@@ -67,6 +67,12 @@ nav a[aria-current=page] { font-weight:750; }
 .responsive-table { table-layout:fixed; }
 .responsive-table :is(th,td) { white-space:normal; overflow-wrap:anywhere; }
 .responsive-table .mobile-label { display:none; }
+.holding-name { font-size:1.04rem; }
+.holding-performance { font-size:1.1rem; font-weight:750; font-variant-numeric:tabular-nums; }
+.holding-performance.gain { color:#17643e; }
+.holding-performance.loss { color:#a12539; }
+:root[data-theme="dark"] .holding-performance.gain { color:#83e1ac; }
+:root[data-theme="dark"] .holding-performance.loss { color:#ff9baa; }
 
 @media (max-width:1100px) {
   .responsive-table, .responsive-table tbody { display:block; }
@@ -88,6 +94,12 @@ nav a[aria-current=page] { font-weight:750; }
   }
   .responsive-table td { min-width:0; padding:0; border:0; }
   .responsive-table .mobile-label { display:block; font-size:.75rem; opacity:.8; }
+  .holdings-table td:first-child { grid-column:1 / -1; }
+  .holdings-table td:first-child .mobile-label { display:none; }
+  .holdings-table td:nth-child(2), .holdings-table td:nth-child(3) {
+    padding-bottom:.6rem;
+    border-bottom:1px solid var(--m2-border);
+  }
   #positions .responsive-table td:first-child,
   #rank-table .responsive-table td:nth-child(2) { font-weight:750; }
 }

@@ -94,7 +94,7 @@ def main():
                         assert container.evaluate("(el) => el.scrollWidth <= el.clientWidth + 1"),(width,name)
                         rows=container.locator("tbody tr")
                         if rows.count():
-                            assert rows.first.locator(".mobile-label").first.is_visible(),(width,name)
+                            assert rows.first.locator(".mobile-label:visible").first.is_visible(),(width,name)
                 assert not errors,errors
                 tab.locator("nav [data-tab=overview]").click()
                 # Licensed market-data screenshots are never uploaded to public CI artifacts.

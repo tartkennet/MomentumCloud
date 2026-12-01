@@ -72,7 +72,11 @@ function publicReport(data, req) {
   }
   const visible = new Set(Object.values(data.rankings || {}).flatMap(rows => rows.slice(0, 50).map(r => r.ticker)));
   const {universe_rows, rankings, exclusions, ...light} = data;
-  return {...light, universe_rows: (universe_rows || []).filter(r => visible.has(r.ticker)),
+  const names = new Map((universe_rows || []).map(r => [r.ticker, r.name]));
+  const accounts = Object.fromEntries(Object.entries(data.accounts || {}).map(([model, account]) => [
+    model, {...account, positions: (account.positions || []).map(p => ({...p, name: p.name || names.get(p.ticker)}))}
+  ]));
+  return {...light, accounts, universe_rows: (universe_rows || []).filter(r => visible.has(r.ticker)),
     rankings: Object.fromEntries(Object.entries(rankings || {}).map(([m, rows]) => [m, rows.slice(0, 50)])),
     ranking_totals: Object.fromEntries(Object.entries(rankings || {}).map(([m, rows]) => [m, rows.length]))};
 }

@@ -23,9 +23,9 @@ def main():
     report["evaluation"]=dict(named_examples=[dict(ticker="ANF",status="EXCLUDED",reason="INCREMENTAL_COLLECTION_BUDGET")],
         strongest_1m=[dict(ticker="TEST000",return_1m=.1,trend_start="2026-09-20",
         first_observed_at="2026-11-30T22:00:00+00:00",earlier_exclusion={"reason":"MARKET_CAP_NOT_VERIFIABLE"})])
-    report["accounts"]["A"]["positions"]=[dict(ticker="TEST000",quantity=230,value_sek=234567.89,
+    report["accounts"]["A"]["positions"]=[dict(ticker="TEST000",name="Isolerat testbolag",quantity=230,value_sek=234567.89,
         return_pct=-12.34,price_usd=123.45,purchase_price_usd=134.56,price_delayed=True,
-        price_as_of="2026-12-01T20:45:00+00:00",daily_change_sek=-1234.56,daily_return_pct=-1.23,
+        price_as_of="2026-12-01T20:45:00+00:00",daily_change_sek=1234.56,daily_return_pct=1.23,
         fx_effect_sek=-2345.67,score=99,exit_level=18)]
     report["accounts"]["A"]["pending"]=dict(orders=[dict(ticker="TEST001",side="BUY",quantity=2,reason="INITIAL_PAPER_PORTFOLIO")])
     def reply(route):
@@ -63,7 +63,12 @@ def main():
                         container.locator("tbody tr").first.wait_for()
                         assert container.evaluate("(el) => el.scrollWidth <= el.clientWidth + 1"),(width,name)
                         if width<=1100:
-                            assert container.locator(".mobile-label").first.is_visible(),(width,name)
+                            assert container.locator(".mobile-label:visible").first.is_visible(),(width,name)
+                        if name=="overview":
+                            cells=container.locator("tbody tr").first.locator("td")
+                            assert "Isolerat testbolag" in cells.nth(0).inner_text()
+                            assert "+" in cells.nth(1).locator(".holding-performance.gain").inner_text()
+                            assert "12,34" in cells.nth(2).locator(".holding-performance.loss").inner_text()
                     if not page.evaluate("document.documentElement.scrollWidth<=innerWidth"):
                         page.screenshot(path=str(out/("overflow-"+str(width)+"-"+name+".png")),full_page=True)
                         offenders=page.evaluate("[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1&&!e.closest('[hidden]')).map(e=>({tag:e.tagName,id:e.id,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})).slice(0,12)")

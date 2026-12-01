@@ -165,6 +165,7 @@ def next_rebalance(account,cal,now):
 def report_for(state,screening,rankings,exclusions,market,fx,now,independent,errors=()):
     prices = {t:b[1] for t,b in market.bars_by_day[market.day].items() if b and finite(b[1])}
     close_fx=dated_fx(fx,market.day)
+    company_names = {record["ticker"]: record.get("name") for record in market.records}
     accounts = {}
     for model,account in state["accounts"].items():
         pending_valuation=any(t["session"]>market.day for t in account["trades"]) or any(e.get("effective","")>market.day for e in account["events"])
@@ -180,7 +181,7 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
             price = prices.get(ticker)
             worth = holding["quantity"]*price*close_fx["usdsek"] if finite(price) and not pending_valuation else None
             row = current_lookup.get(ticker,{})
-            positions.append(dict(ticker=ticker,quantity=holding["quantity"],sector=holding["sector"],
+            positions.append(dict(ticker=ticker,name=company_names.get(ticker),quantity=holding["quantity"],sector=holding["sector"],
                 value_sek=worth,cost_sek=holding["cost_sek"],return_pct=100*(worth/holding["cost_sek"]-1) if worth else None,
                 score=row.get("score"),rank=row.get("rank"),exit_level=holding.get("exit_level"),
                 price_usd=price,price_as_of=market.day,exit_method=row.get("exit_method")))
