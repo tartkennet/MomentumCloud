@@ -89,6 +89,12 @@ def main():
                     tab.locator("nav [data-tab="+name+"]").click()
                     tab.locator("#"+name).wait_for(state="visible")
                     assert tab.evaluate("document.documentElement.scrollWidth<=innerWidth"),(width,name)
+                    if name in ("overview","ranking"):
+                        container=tab.locator("#positions" if name=="overview" else "#rank-table")
+                        assert container.evaluate("(el) => el.scrollWidth <= el.clientWidth + 1"),(width,name)
+                        rows=container.locator("tbody tr")
+                        if rows.count():
+                            assert rows.first.locator(".mobile-label").first.is_visible(),(width,name)
                 assert not errors,errors
                 tab.locator("nav [data-tab=overview]").click()
                 # Licensed market-data screenshots are never uploaded to public CI artifacts.

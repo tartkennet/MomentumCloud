@@ -23,7 +23,10 @@ def main():
     report["evaluation"]=dict(named_examples=[dict(ticker="ANF",status="EXCLUDED",reason="INCREMENTAL_COLLECTION_BUDGET")],
         strongest_1m=[dict(ticker="TEST000",return_1m=.1,trend_start="2026-09-20",
         first_observed_at="2026-11-30T22:00:00+00:00",earlier_exclusion={"reason":"MARKET_CAP_NOT_VERIFIABLE"})])
-    report["accounts"]["A"]["positions"]=[dict(ticker="TEST000",quantity=1,value_sek=200,return_pct=-.5,score=99,exit_level=18)]
+    report["accounts"]["A"]["positions"]=[dict(ticker="TEST000",quantity=230,value_sek=234567.89,
+        return_pct=-12.34,price_usd=123.45,purchase_price_usd=134.56,price_delayed=True,
+        price_as_of="2026-12-01T20:45:00+00:00",daily_change_sek=-1234.56,daily_return_pct=-1.23,
+        fx_effect_sek=-2345.67,score=99,exit_level=18)]
     report["accounts"]["A"]["pending"]=dict(orders=[dict(ticker="TEST001",side="BUY",quantity=2,reason="INITIAL_PAPER_PORTFOLIO")])
     def reply(route):
         from urllib.parse import urlparse,parse_qs
@@ -55,6 +58,12 @@ def main():
                 for name in ("overview","models","ranking","transactions","research","operations"):
                     page.locator("nav [data-tab="+name+"]").click()
                     page.locator("#"+name).wait_for(state="visible")
+                    if name in ("overview","ranking"):
+                        container=page.locator("#positions" if name=="overview" else "#rank-table")
+                        container.locator("tbody tr").first.wait_for()
+                        assert container.evaluate("(el) => el.scrollWidth <= el.clientWidth + 1"),(width,name)
+                        if width<=1100:
+                            assert container.locator(".mobile-label").first.is_visible(),(width,name)
                     if not page.evaluate("document.documentElement.scrollWidth<=innerWidth"):
                         page.screenshot(path=str(out/("overflow-"+str(width)+"-"+name+".png")),full_page=True)
                         offenders=page.evaluate("[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1&&!e.closest('[hidden]')).map(e=>({tag:e.tagName,id:e.id,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})).slice(0,12)")
@@ -63,6 +72,7 @@ def main():
                 page.locator("nav [data-tab=ranking]").click()
                 page.locator("#rank-count").select_option("all")
                 page.wait_for_function("document.querySelectorAll('#rank-table tbody tr').length===60")
+                assert page.locator("#rank-table").evaluate("(el) => el.scrollWidth <= el.clientWidth + 1")
                 page.locator("#rank-model").select_option("B")
                 page.wait_for_function("document.querySelectorAll('#rank-table tbody tr').length===60")
                 page.locator("nav [data-tab=models]").click()

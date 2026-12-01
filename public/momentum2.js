@@ -6,6 +6,14 @@ const kr=n=>Number.isFinite(n)?number(n)+' kr':'—';
 const pct=n=>Number.isFinite(n)?number(n)+' %':'—';
 const time=value=>Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat('sv-SE',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Stockholm'}).format(new Date(value)):'—';
 const table=(heads,rows)=>rows.length?'<table><thead><tr>'+heads.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p class="caption">Inga observationer att visa.</p>';
+function responsiveTable(heads, rows){
+  if(!rows.length)return table(heads,rows);
+  return '<table class="responsive-table" role="table"><thead role="rowgroup"><tr role="row">'+
+    heads.map(label=>'<th scope="col" role="columnheader">'+esc(label)+'</th>').join('')+
+    '</tr></thead><tbody role="rowgroup">'+rows.map(row=>'<tr role="row">'+row.map((cell,index)=>
+      '<td role="cell"><span class="mobile-label" aria-hidden="true">'+esc(heads[index])+'</span><span class="cell-value">'+cell+'</span></td>'
+    ).join('')+'</tr>').join('')+'</tbody></table>';
+}
 const fact=(name,value)=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(value)+'</dd></div>';
 let data={accounts:{},top50:{},rankings:{},screening:{},errors:[]};
 let allRanking={};
@@ -80,7 +88,7 @@ function renderRanking(){
   $('rank-status').textContent=data.ranking_verification?.verified===true?
     'Verifierad screening. Rankningen är ett paper-underlag.':
     'Ofullständig screening: poängen gäller endast det verifierade delurvalet. Nya paper-köp är spärrade tills hela insamlingen och bolagstäckningen godkänts.';
-  $('rank-table').innerHTML=table(['Rank','Aktie','Poäng','1 mån','3 mån','6 mån','12 mån','Relativ styrka','Volatilitet','Volymkvot','Från topp','Sektor'],rows.map(r=>[
+  $('rank-table').innerHTML=responsiveTable(['Rank','Aktie','Poäng','1 mån','3 mån','6 mån','12 mån','Relativ styrka','Volatilitet','Volymkvot','Från topp','Sektor'],rows.map(r=>[
     esc(r.rank),'<strong>'+esc(r.ticker)+'</strong><small>'+esc(r.name)+'</small>',number(r.score),
     pct(r.r21*100),pct(r.r63*100),Number.isFinite(r.r126)?pct(r.r126*100):'—',Number.isFinite(r.r252)?pct(r.r252*100):'—',
     Number.isFinite(r.relative_strength_63)?pct(r.relative_strength_63*100):'—',pct(r.vol63*100),number(r.volume_ratio),pct(r.drawdown_from_high*100),
@@ -130,7 +138,7 @@ function render(){
   $('invested').textContent=(a.positions?.length||0)+' av 10 innehav · kassa '+pct(a.cash_pct);
   const delayed=p=>p.price_delayed||(
     p.price_source&&p.price_source!=='Massive daily close'&&Date.now()-Date.parse(p.price_as_of)>900000);
-  const positions=v=>table(['Aktie','Antal','Kurs USD','Inköp USD','Värde','Idag','Sedan köp','Valutapåverkan','Poäng','Exitnivå USD'],(v.positions||[]).map(p=>[
+  const positions=v=>responsiveTable(['Aktie','Antal','Kurs USD','Inköp USD','Värde','Idag','Sedan köp','Valutapåverkan','Poäng','Exitnivå USD'],(v.positions||[]).map(p=>[
     esc(p.ticker),esc(p.quantity),number(p.price_usd)+'<small>'+esc(time(p.price_as_of))+(delayed(p)?' · fördröjd':'')+'</small>',
     number(p.purchase_price_usd),esc(kr(p.value_sek)),esc(kr(p.daily_change_sek)+' · '+pct(p.daily_return_pct)),
     esc(pct(p.return_pct)),esc(kr(p.fx_effect_sek)),number(p.score),number(p.exit_level)]));
@@ -142,7 +150,7 @@ function render(){
     fact('Portföljvärde',kr(v.nav_sek))+fact('Totalavkastning',pct(v.statistics?.total_return_pct))+fact('Kontantandel',pct(v.cash_pct))+
     fact('Idag',kr(v.statistics?.daily_change_sek)+' · '+pct(v.statistics?.daily_return_pct))+
     fact('Marknadsregim',v.exposure_target===1?'RISK ON':'RISK OFF · gradvis exponering')+fact('Målexponering',pct(v.exposure_target*100))+fact('Bokförda köp och sälj',String(v.trades?.length||0))+
-    '</dl><details><summary>Innehav</summary><div style="overflow-x:auto">'+positions(v)+'</div></details></article>').join('');
+    '</dl><details><summary>Innehav</summary>'+positions(v)+'</details></article>').join('');
   $('benchmarks').innerHTML=Object.entries(data.benchmarks||{}).map(([name,b])=>'<p><strong>'+esc(name)+'</strong> · '+esc(b.status)+(b.reason?' · '+esc(b.reason):'')+'</p>').join('');
   const allTrades=Object.entries(data.accounts||{}).flatMap(([m,v])=>(v.trades||[]).map(t=>({...t,model:m}))).sort((a,b)=>b.recorded_at.localeCompare(a.recorded_at));
   $('trades').innerHTML=table(['Tid','Modell','Aktie','Sida','Antal','Kurs USD','USD/SEK','Kostnad SEK','Poäng','Skäl'],allTrades.map(t=>[esc(time(t.recorded_at)),esc(t.model),esc(t.ticker),esc(t.side),esc(t.quantity),number(t.price_usd),number(t.fx_usdsek,4),number(t.fees_sek),number(t.score),esc(t.reason)+'<small>Kurs från '+esc(time(t.quote_as_of))+' · '+esc(t.quote_source)+'</small>']));
