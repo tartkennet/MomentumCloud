@@ -72,7 +72,7 @@ function renderRanking(){
   const full=$('rank-count').value==='all'&&allRanking[model]?.generation===data.generated_at;
   let rows=(full?allRanking[model].rows:rankedRows(model)).filter(r=>!query||r.ticker.includes(query)||(r.name||'').toUpperCase().includes(query));
   if($('rank-count').value==='50')rows=rows.slice(0,50);
-  $('rank-status').textContent=data.screening?.complete===true&&data.screening?.profile_coverage>=.90?
+  $('rank-status').textContent=data.ranking_verification?.verified===true?
     'Verifierad screening. Rankningen är ett paper-underlag.':
     'Ofullständig screening: poängen gäller endast det verifierade delurvalet. Nya paper-köp är spärrade tills hela insamlingen och bolagstäckningen godkänts.';
   $('rank-table').innerHTML=table(['Rank','Aktie','Poäng','1 mån','3 mån','6 mån','12 mån','Relativ styrka','Volatilitet','Volymkvot','Från topp','Sektor'],rows.map(r=>[

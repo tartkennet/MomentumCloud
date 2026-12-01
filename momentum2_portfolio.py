@@ -242,6 +242,10 @@ def execute(account, market, fx, now, quote_fn=execution_quote):
         notional = quantity*price
         charges = costs(notional)
         fees = charges["total"]*rate
+        if order["side"]=="BUY" and price<RULES["min_price"]:
+            errors[ticker]="PRICE_UNDER_5_AT_EXECUTION"
+            pending.append(order)
+            continue
         if order["side"]=="BUY" and (price>order["limit"] or notional*rate+fees>account["cash_sek"]+1e-8):
             errors[ticker] = "LIMIT_OR_CASH_NOT_AVAILABLE"
             pending.append(order)

@@ -12,10 +12,10 @@ from momentum_core_data import atomic_json,read_json
 
 NY=ZoneInfo('America/New_York')
 
-def classify(profile):
+def classify(profile,require_description=True):
     """Economic taxonomy from business evidence plus detailed SIC; not GICS."""
     text=(profile.get('description') or '').lower();sic=int(profile.get('sic_code') or 0)
-    if len(text)<40:raise DataUnavailable('ECONOMIC_BUSINESS_DESCRIPTION_MISSING')
+    if require_description and len(text)<40:raise DataUnavailable('ECONOMIC_BUSINESS_DESCRIPTION_MISSING')
     health=r'healthcare|health care|medical|musculoskeletal|pharmaceut|biotech|therapeutic|diagnostic|life.scien|patient'
     if re.search(r'(?:operates?|operating).{0,50}(?:chain of )?grocery|grocery (?:retail|store|hard.discount)|supermarket',text):sector='Consumer Staples'
     elif 2200<=sic<=2399 and re.search(r'apparel|clothing|scrubwear|garments',text):sector='Consumer Discretionary'

@@ -1,0 +1,53 @@
+"""Server-side fallback to cron: warm inputs now, observe trading without a browser."""
+import json,os,subprocess,time
+from datetime import datetime,timezone
+from momentum2_data import calendar
+
+
+def dispatch_due(now,cal,running,last_completed_at,complete):
+    if running:return False
+    if not complete:return True
+    if not cal['trading']:return False
+    return last_completed_at is None or (now-last_completed_at).total_seconds()>=300
+
+
+def main():
+    repo=os.environ['GITHUB_REPOSITORY']
+    def gh(*args):return subprocess.check_output(['gh',*args],text=True).strip()
+    started=time.monotonic()
+    today=datetime.now(timezone.utc).date().isoformat()
+    while True:
+        now=datetime.now(timezone.utc)
+        cal=calendar(now)
+        if cal['current_session'] is None or now.date().isoformat()!=today:return
+        close=datetime.fromisoformat(cal['regular_close'])
+        if (now-close).total_seconds()>1200:return
+        if time.monotonic()-started>210*60:
+            gh('workflow','run','momentum2_watch.yml','--ref','main','--repo',repo)
+            print('WATCH_HANDOFF',now.isoformat(),flush=True)
+            return
+        raw=json.loads(gh('api','repos/'+repo+'/actions/runs?branch=main&per_page=40'))
+        runs=[r for r in raw['workflow_runs'] if r.get('path')=='.github/workflows/momentum2.yml']
+        running=any(r['status']!='completed' for r in runs)
+        completed=[r for r in runs if r['status']=='completed']
+        latest=completed[0] if completed else None
+        last=datetime.fromisoformat(latest['updated_at'].replace('Z','+00:00')) if latest else None
+        bad=[r for r in completed if r['head_sha']==os.environ['GITHUB_SHA']][:3]
+        if len(bad)==3 and all(r['conclusion']=='failure' for r in bad):raise RuntimeError('REPEATED_PAPER_JOB_FAILURE')
+        # Successful full screening is visible without decrypting financial records.
+        complete=False
+        try:
+            branch='momentum2-observed-snapshots'
+            meta=json.loads(gh('api','repos/'+repo+'/contents/momentum2-current-manifest.json?ref='+branch,'-H','Accept: application/vnd.github.raw+json'))
+            record=meta['run']+'-'+str(meta['attempt'])
+            proof=json.loads(gh('api','repos/'+repo+'/contents/momentum2-journal/'+record+'.json?ref='+branch,'-H','Accept: application/vnd.github.raw+json'))
+            complete=bool(proof.get('screening',{}).get('complete') and proof.get('screening',{}).get('profile_coverage',0)>=.90)
+        except (subprocess.CalledProcessError,KeyError,ValueError):pass
+        if dispatch_due(now,cal,running,last,complete):
+            gh('workflow','run','momentum2.yml','--ref','main','--repo',repo)
+            print('WATCH_DISPATCH',now.isoformat(),'complete',complete,'trading',cal['trading'],flush=True)
+            time.sleep(60)
+        else:time.sleep(30)
+
+
+if __name__=='__main__':main()
