@@ -47,6 +47,14 @@ class AccelerationTests(unittest.TestCase):
             source.get=lambda *args:dict(c=20,t=int((now-timedelta(days=1)).timestamp()))
             with self.assertRaises(DataBlocked):execution_quote(client,'TEST',now,'2026-11-30T22:00:00+00:00',cal)
 
+    def test_quote_arriving_during_a_slow_request_is_not_mistaken_for_future_data(self):
+        now=datetime(2026,12,1,15,tzinfo=timezone.utc)
+        source=SimpleNamespace(quote_cache={},get=lambda *args:dict(c=20,t=int((now+timedelta(seconds=2)).timestamp())))
+        client=SimpleNamespace(finnhub=source)
+        with patch.dict(os.environ,{"FINNHUB_API_KEY":"ISOLATED_TEST"},clear=True),patch("momentum2_data.time.monotonic",side_effect=[100.,103.]):
+            quote=execution_quote(client,"TEST",now,"2026-12-01T14:00:00+00:00",calendar(now))
+        self.assertEqual(quote["delay_seconds"],1.)
+
     def test_supervisor_resumes_incomplete_collection_but_waits_for_exchange_when_ready(self):
         now=datetime(2026,12,1,12,tzinfo=timezone.utc)
         self.assertTrue(dispatch_due(now,{'trading':False},False,None,False))

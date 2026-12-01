@@ -210,7 +210,8 @@ def execute(account, market, fx, now, quote_fn=execution_quote):
             errors[ticker]="SPLIT_REQUIRES_NEW_POST_ACTION_CLOSE"
             continue
         try:
-            received[ticker] = quote_fn(market.client,ticker,now,proposal["created_at"],market.cal)
+            fetch_at=max(now,datetime.now(timezone.utc)) if quote_fn is execution_quote else now
+            received[ticker] = quote_fn(market.client,ticker,fetch_at,proposal["created_at"],market.cal)
         except DataBlocked as exc:
             errors[ticker] = str(exc)
     booked=datetime.now(timezone.utc)
