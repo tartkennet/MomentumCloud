@@ -6,6 +6,29 @@ from momentum2_portfolio import dated_fx, value
 from momentum2_strategy import INITIAL_SEK, NY, finite
 
 
+def entry_fx(account, ticker, quantity):
+    """Rebuild the remaining average-cost FX basis, excluding transaction fees."""
+    events = [(t["session"], 1, t) for t in account["trades"] if t["ticker"] == ticker]
+    events.extend((e["effective"], 0, e) for e in account["events"]
+                  if e.get("kind") == "SPLIT" and e["ticker"] == ticker)
+    units = usd = sek = 0.0
+    for _, trade, row in sorted(events, key=lambda event: event[:2]):
+        if not trade:
+            units *= row["ratio"]
+        elif row["side"] == "BUY":
+            units += row["quantity"]
+            usd += row["quantity"] * row["price_usd"]
+            sek += row["notional_sek"]
+        elif units >= row["quantity"] > 0:
+            fraction = (units-row["quantity"])/units
+            usd *= fraction
+            sek *= fraction
+            units -= row["quantity"]
+        else:
+            return None
+    return sek/usd if usd > 0 and abs(units-quantity) < 1e-8 else None
+
+
 def refresh(report, state, market, fx, prior):
     now = datetime.now(timezone.utc)
     session = calendar(now)
@@ -14,6 +37,7 @@ def refresh(report, state, market, fx, prior):
     if not holdings:
         return
     phase = "WAITING_FOR_SESSION"
+    close_error = None
     previous = prior.get("valuation_update", {})
     quotes = dict(previous.get("quotes", {}))
     slot = int(now.timestamp()) // 900
@@ -43,7 +67,8 @@ def refresh(report, state, market, fx, prior):
             phase = "CLOSE_PENDING"
             try:
                 bars = market.raw(day)
-            except DataBlocked:
+            except DataBlocked as error:
+                close_error = str(error)
                 bars = {}
             if all(t in bars and finite(bars[t][1]) and bars[t][1] > 0 for t in holdings):
                 phase = "CLOSE_VERIFIED"
@@ -53,11 +78,13 @@ def refresh(report, state, market, fx, prior):
     # Keep the last accepted observation across transient errors and overnight.
     quotes = {t: q for t, q in quotes.items() if t in holdings}
     if not quotes:
-        report["valuation_update"] = dict(status=phase, slot=slot, quotes={})
+        report["valuation_update"] = dict(status=phase, slot=slot, quotes={},
+                                          close_error=close_error, covered=0, expected=len(holdings))
         return
     now = datetime.now(timezone.utc)
     observed_at = max(q["observed_at"] for q in quotes.values())
-    report["valuation_update"] = dict(status=phase, slot=slot, quotes=quotes, observed_at=observed_at)
+    report["valuation_update"] = dict(status=phase, slot=slot, quotes=quotes, observed_at=observed_at,
+                                      covered=len(quotes), expected=len(holdings), close_error=close_error)
     if phase == "CLOSE_VERIFIED":
         report["valuation_update"]["verified_close"] = day
     for model, account in state["accounts"].items():
@@ -102,8 +129,6 @@ def refresh(report, state, market, fx, prior):
                 reference = prior_bar[1] * dated_fx(fx, prior_day)["usdsek"]
                 positions[ticker].update(daily_change_sek=worth-holding["quantity"]*reference,
                                          daily_return_pct=100*(prices[ticker]*rate/reference-1))
-            # Use net purchase notional from journal lots when all current units came from buys.
-            trades = [t for t in account["trades"] if t["ticker"] == ticker]
-            if trades and all(t["side"] == "BUY" for t in trades) and sum(t["quantity"] for t in trades) == holding["quantity"]:
-                original_rate = sum(t["notional_sek"] for t in trades)/sum(t["quantity"]*t["price_usd"] for t in trades)
+            original_rate = entry_fx(account, ticker, holding["quantity"])
+            if original_rate is not None:
                 positions[ticker]["fx_effect_sek"] = holding["quantity"] * prices[ticker] * (rate-original_rate)

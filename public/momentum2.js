@@ -128,8 +128,10 @@ function render(){
   $('error').textContent=[...(data.errors||[]),...(data.operations?.delayed?['Automatisk uppdatering är försenad.']:[])].join(' · ');
   $('primary-metrics').innerHTML=cards([['Portföljvärde',kr(a.nav_sek)],['Sedan start',pct(s.total_return_pct)],['Dagens avkastning',kr(s.daily_change_sek)+' · '+pct(s.daily_return_pct)],['Kassa',kr(a.cash_sek)]]);
   $('invested').textContent=(a.positions?.length||0)+' av 10 innehav · kassa '+pct(a.cash_pct);
+  const delayed=p=>p.price_delayed||(
+    p.price_source&&p.price_source!=='Massive daily close'&&Date.now()-Date.parse(p.price_as_of)>900000);
   const positions=v=>table(['Aktie','Antal','Kurs USD','Inköp USD','Värde','Idag','Sedan köp','Valutapåverkan','Poäng','Exitnivå USD'],(v.positions||[]).map(p=>[
-    esc(p.ticker),esc(p.quantity),number(p.price_usd)+'<small>'+esc(time(p.price_as_of))+(p.price_delayed?' · fördröjd':'')+'</small>',
+    esc(p.ticker),esc(p.quantity),number(p.price_usd)+'<small>'+esc(time(p.price_as_of))+(delayed(p)?' · fördröjd':'')+'</small>',
     number(p.purchase_price_usd),esc(kr(p.value_sek)),esc(kr(p.daily_change_sek)+' · '+pct(p.daily_return_pct)),
     esc(pct(p.return_pct)),esc(kr(p.fx_effect_sek)),number(p.score),number(p.exit_level)]));
   $('positions').innerHTML=positions(a);
