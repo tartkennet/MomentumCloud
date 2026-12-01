@@ -28,6 +28,25 @@ def matches_observation(report,run,attempt):
     return report.get("journal_evidence",{}).get("record")==str(run)+"-"+str(attempt)
 
 
+def initial_baskets_complete(report):
+    from datetime import datetime
+    accounts=report.get("accounts",{})
+    if set(accounts)!={"A","B","C"} or report.get("accounting_audit",{}).get("status")!="PASS":return False
+    for account in accounts.values():
+        names=set()
+        for trade in account.get("trades",[]):
+            if trade.get("side")!="BUY" or trade.get("session")!="2026-12-01":continue
+            try:
+                valid=(type(trade["quantity"]) is int and trade["quantity"]>=1 and
+                    trade.get("broker_orders_enabled") is False and trade.get("live_approved") is False and
+                    datetime.fromisoformat(trade["decision_at"])<datetime.fromisoformat(trade["quote_as_of"])<=datetime.fromisoformat(trade["recorded_at"]))
+            except (KeyError,ValueError,TypeError):return False
+            if not valid:return False
+            names.add(trade["ticker"])
+        if len(names)<10:return False
+    return True
+
+
 def main():
     base="https://momentum-cloud.vercel.app"
     out=Path("momentum2_production_checks")
@@ -52,7 +71,8 @@ def main():
     results=dict(status="PASS",http_dashboard=page.status_code,http_api=200,run=run,
                  cohort=current["version"],expected_record=run+"-"+attempt,screening=current.get("screening"),paper_status=current["status"],
                  verified_fills={m:len(a.get("trades",[])) for m,a in current["accounts"].items()},
-                 first_execution_session="2026-12-01",execution_verified=False,
+                 first_execution_session="2026-12-01",execution_verified=initial_baskets_complete(current),
+                 holdings={m:len(a.get("positions",[])) for m,a in current["accounts"].items()},
                  reason=current.get("source_capabilities",{}).get("intraday"))
     try:
         from playwright.sync_api import sync_playwright

@@ -54,6 +54,19 @@ class AccelerationTests(unittest.TestCase):
         self.assertFalse(dispatch_due(now,{'trading':True},True,None,True))
         self.assertTrue(dispatch_due(now,{'trading':True},False,now-timedelta(minutes=6),True))
 
+    def test_first_basket_verification_requires_ten_real_dated_fills_in_every_model(self):
+        from momentum2_verify_production import initial_baskets_complete
+        trades=[dict(ticker="TEST"+str(i),side="BUY",session="2026-12-01",quantity=1,
+            broker_orders_enabled=False,live_approved=False,decision_at="2026-12-01T12:00:00+00:00",
+            quote_as_of="2026-12-01T14:40:00+00:00",recorded_at="2026-12-01T14:40:01+00:00") for i in range(10)]
+        report=dict(accounting_audit={"status":"PASS"},accounts={m:dict(trades=trades[:]) for m in ("A","B","C")})
+        self.assertTrue(initial_baskets_complete(report))
+        report["accounts"]["C"]["trades"]=trades[:9]
+        self.assertFalse(initial_baskets_complete(report))
+        report["accounts"]["C"]["trades"]=trades[:9]+[dict(trades[9],session="2026-12-02")]
+        self.assertFalse(initial_baskets_complete(report))
+        self.assertFalse(initial_baskets_complete({}))
+
     def test_production_verifier_preserves_the_string_attempt_during_polling(self):
         import momentum2_verify_production as verify
         report=dict(journal_evidence={'record':'123-1'},live_approved=False,broker_orders_enabled=False,
