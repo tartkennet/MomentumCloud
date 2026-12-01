@@ -112,6 +112,11 @@ class Market:
         self.bars_by_day = {}
         self.splits, self.dividends = [], []
         self.missing_profiles = []
+        from momentum2_profiles import Finnhub,load_bulk
+        self.client.finnhub=Finnhub()
+        self.bulk=load_bulk(now)
+        if self.bulk:
+            self.status.append(dict(source="SEC public bulk",status="LIVE_METADATA_ONLY",as_of=self.bulk["observed_at"],share_facts=len(self.bulk["shares"])))
 
     def budget(self):
         if time.monotonic()+35 > self.deadline:
@@ -240,6 +245,16 @@ class Market:
                     result.update(price_as_of=self.day,market_cap_basis="DATED_CLOSE_X_RECENT_REPORTED_SHARES_AND_EFFECTIVE_SPLITS",
                                   effective_split_factor=factor)
             if not old:
+                from momentum2_profiles import sec_profile
+                result=sec_profile(record,self,self.bulk)
+                if result is None and os.getenv("FINNHUB_API_KEY"):
+                    self.budget()
+                    try:result=self.client.finnhub.profile(record,self,self.bulk)
+                    except DataBlocked as error:
+                        if str(error).startswith("FINNHUB_AUTH") or str(error) in ("FINNHUB_HTTP_401","FINNHUB_HTTP_403"):
+                            self.status.append(dict(source="Finnhub profiles",status=str(error)))
+                        result=None
+            if result is None:
                 self.budget()
                 body = self.client.get("/v3/reference/tickers/"+ticker, {"date":self.day})
                 profile = body.get("results") or {}
@@ -255,9 +270,9 @@ class Market:
             raise DataBlocked("PROFILE_DATE_MISMATCH")
         from best_v2_sources import classify
         try:
-            result["sector"] = classify(dict(result))["sector"]
+            result["sector"] = classify(dict(result),require_description=not result.get("live_only",False))["sector"]
         except (ValueError, TypeError, RuntimeError):
-            result["sector"] = "Unclassified"
+            result["sector"] = result.get("sector") or "Unclassified"
         return result
 
 
@@ -317,7 +332,27 @@ def validate_quote(quote, now, committed, market):
 
 
 def execution_quote(client, ticker, now, committed, market):
-    failures = []
+    failures=[]
+    if os.getenv("FINNHUB_API_KEY"):
+        from momentum2_profiles import Finnhub
+        source=getattr(client,"finnhub",None)
+        if source is None:
+            source=Finnhub();client.finnhub=source
+        cached=source.quote_cache.get(ticker)
+        if cached and (now-datetime.fromisoformat(cached["as_of"])).total_seconds()<=60:
+            try:return validate_quote(cached,now,committed,market)
+            except DataBlocked:pass
+        try:
+            data=source.get("/quote",{"symbol":ticker})
+            quote=dict(ticker=ticker,price=data["c"],as_of=datetime.fromtimestamp(data["t"],timezone.utc).isoformat(),
+                source="Finnhub quote",mode="OBSERVED_LAST_PRICE_PAPER_ASSUMPTION")
+            result=validate_quote(quote,now,committed,market)
+            source.quote_cache[ticker]=quote
+            return result
+        except (DataBlocked,KeyError,ValueError,TypeError) as error:
+            failures.append(str(error) if isinstance(error,DataBlocked) else "FINNHUB_INVALID_QUOTE")
+    else:
+        failures.append("FINNHUB_NOT_CONFIGURED")
     start = datetime.fromisoformat(market["regular_open"])+timedelta(minutes=5)
     try:
         if getattr(client,"intraday_denied",False):
@@ -338,20 +373,6 @@ def execution_quote(client, ticker, now, committed, market):
         failures.append(str(exc))
         if str(exc)=="MASSIVE_HTTP_403":
             client.intraday_denied=True
-    # These are provider APIs with personal-use plans. No website scraping or paid plan is enabled.
-    key = os.getenv("FINNHUB_API_KEY")
-    if key:
-        try:
-            r = requests.get("https://finnhub.io/api/v1/quote", params={"symbol":ticker,"token":key}, timeout=(5,15))
-            r.raise_for_status()
-            data = r.json()
-            result = dict(ticker=ticker, price=data["c"], as_of=datetime.fromtimestamp(data["t"],timezone.utc).isoformat(),
-                          source="Finnhub quote", mode="OBSERVED_LAST_PRICE_PAPER_ASSUMPTION")
-            return validate_quote(result,now,committed,market)
-        except (requests.RequestException, ValueError, KeyError, DataBlocked):
-            failures.append("FINNHUB_QUOTE_UNAVAILABLE")
-    else:
-        failures.append("FINNHUB_NOT_CONFIGURED")
     key, secret = os.getenv("ALPACA_API_KEY"), os.getenv("ALPACA_SECRET_KEY")
     if key and secret:
         try:

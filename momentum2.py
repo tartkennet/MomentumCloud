@@ -30,6 +30,7 @@ def screen(market):
     examined = 0
     profile_candidates = 0
     profile_resolved = 0
+    profile_sources=Counter()
     for record in market.records:
         ticker = record["ticker"]
         examined += 1
@@ -54,6 +55,7 @@ def screen(market):
                 try:
                     profile = market.profile(record)
                     profile_resolved += 1
+                    profile_sources[profile.get("metadata_source","MASSIVE_REFERENCE_CACHE")]+=1
                     cap = profile.get("market_cap")
                     if not finite(cap) or cap<=0:
                         reason = "MARKET_CAP_NOT_VERIFIABLE"
@@ -82,7 +84,7 @@ def screen(market):
     counts = dict(total=len(market.records),analyzed=examined-unresolved,inspected_records=examined,
                   unresolved_inputs=unresolved,qualified=len(rows),excluded=len(excluded),
                   reasons=dict(Counter(r["reason"] for r in excluded)),profile_candidates=profile_candidates,
-                  profile_resolved=profile_resolved,profile_coverage=profile_resolved/profile_candidates if profile_candidates else 0,
+                  profile_resolved=profile_resolved,profile_sources=dict(profile_sources),profile_coverage=profile_resolved/profile_candidates if profile_candidates else 0,
                   scope="All dated XNAS, XNYS and XASE common-stock reference records. No watchlist or ADV truncation.",
                   complete=not any(r["reason"]=="INCREMENTAL_COLLECTION_BUDGET" for r in excluded))
     if counts["qualified"]+counts["excluded"]!=counts["total"]:
@@ -205,11 +207,12 @@ def report_for(state,screening,rankings,exclusions,market,fx,now,independent,err
         generated_at=now.isoformat(),last_success_at=now.isoformat(),price_as_of=market.day,
         expected_price_as_of=market.cal["expected_close"],market_calendar=market.cal,
         status="DATA_BLOCKED" if errors else "PRESTART" if now.astimezone(NY).date().isoformat()<START else "PAPER_ACTIVE" if any(a["trades"] for a in accounts.values()) else "PAPER_WAITING_FOR_EXECUTION_DATA",
+        ranking_verification=dict(verified=not errors,as_of=market.day,reason="COMPLETE_CURRENT_INPUTS" if not errors else "SCREENING_INPUTS_INCOMPLETE"),
         screening=screening,universe_rows=common,rankings={m:[compact(r) for r in rows] for m,rows in rankings.items()},
         top50={m:[slim(r) for r in rows[:50]] for m,rows in rankings.items()},exclusions=exclusions,
         accounts=accounts,primary_model="A",valuation_fx={k:v for k,v in close_fx.items() if k!="rates"},fx={k:v for k,v in fx.items() if k!="rates"},sources=market.status,
         source_capabilities=dict(historical_daily="VERIFIED",intraday="BLOCKED_MASSIVE_HTTP_403_NO_ALTERNATE_KEY"
-            if not any(os.getenv(k) for k in ("FINNHUB_API_KEY","ALPACA_API_KEY")) else "CHECK_PER_EXECUTION",
+            if not any(os.getenv(k) for k in ("FINNHUB_API_KEY","ALPACA_API_KEY")) else "FINNHUB_PRIMARY_VERIFY_EACH_EXECUTION",
             free_fallbacks=dict(finnhub_configured=bool(os.getenv("FINNHUB_API_KEY")),
                                alpaca_configured=bool(os.getenv("ALPACA_API_KEY") and os.getenv("ALPACA_SECRET_KEY")))),
         risk_rules=RULES,weights=WEIGHTS,benchmarks=state["benchmarks"],evaluation=state.get("evaluation_report",{}),
@@ -238,7 +241,7 @@ def run(args):
         rankings = {model:rank(rows,model) for model in WEIGHTS}
         ranked_lookup = {r["ticker"]:r for r in rows}
         prices = {t:b[1] for t,b in market.bars_by_day[market.day].items() if b and finite(b[1])}
-        data_ready = coverage["complete"] and coverage["profile_coverage"]>=.90
+        data_ready = coverage["complete"] and coverage["profile_coverage"]>=.90 and market.day==market.cal["expected_close"]
         date = now.astimezone(NY).date().isoformat()
         for model,account in state["accounts"].items():
             prior_exposure=account["exposure"]
@@ -321,7 +324,9 @@ def run(args):
         message=str(exc)
         code = message if isinstance(exc,(DataBlocked,ValueError)) and re.fullmatch(r"[A-Z0-9_:,.| -]+",message) else type(exc).__name__
         prior = read_json(previous/"report.json") if (previous/"report.json").exists() else read_json("public/data/momentum2.json")
-        prior.update(status="DATA_BLOCKED",checked_at=now.isoformat(),errors=[code],collection_failed=True)
+        prior.update(status="DATA_BLOCKED",checked_at=now.isoformat(),errors=[code],collection_failed=True,
+                     ranking_verification=dict(verified=False,as_of=prior.get("price_as_of"),reason=code),
+                     expected_price_as_of=calendar(now)["expected_close"])
         atomic_json(out/"report.json",prior)
         atomic_json(out/"diagnostics.json",dict(status="DATA_BLOCKED",code=code))
         # Restore the entire accepted state if any part of this run failed.

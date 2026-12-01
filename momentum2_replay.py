@@ -29,6 +29,8 @@ def coverage(root, output):
             absent = [r["ticker"] for r in eligible if not (profiles/(r["ticker"]+".json")).exists()]
             if absent:
                 reasons.append("DATED_MARKET_CAP_OR_CLASSIFICATION_MISSING")
+            elif any(read_json(profiles/(r["ticker"]+".json")).get("live_only") for r in eligible):
+                reasons.append("LIVE_METADATA_NOT_CERTIFIED_HISTORICAL")
         if not (root/"raw-v1"/(day+".json.gz")).exists():
             reasons.append("RAW_SESSION_MISSING")
         if not (root/"momentum2-fx.json").exists():

@@ -61,7 +61,7 @@ function publicReport(data, req) {
     const common = new Map((data.universe_rows || []).map(r => [r.ticker, r]));
     const all = data.rankings?.[model] || [];
     return {version: data.version, mode: data.mode, generation: data.generated_at, model,
-      total: all.length, offset, delivery: data.delivery,
+      total: all.length, offset, delivery: data.delivery, ranking_verification:data.ranking_verification||{verified:false},
       rows: all.slice(offset, offset + limit).map(r => ({...common.get(r.ticker), ...r}))};
   }
   const visible = new Set(Object.values(data.rankings || {}).flatMap(rows => rows.slice(0, 50).map(r => r.ticker)));

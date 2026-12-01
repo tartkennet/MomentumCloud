@@ -3,10 +3,10 @@ run-name: Momentum 2 ${{ github.event_name }} ${{ github.run_attempt }}
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2.py','tests/momentum2.test.js','.github/workflows/momentum2.yml']
+    paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2*.py','tests/momentum2.test.js','.github/workflows/momentum2.yml']
   push:
     branches: [main, momentumcloud-2-20261201]
-    paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2.py','tests/momentum2.test.js','.github/workflows/momentum2.yml','docs/MOMENTUM2_PROTOCOL.md']
+    paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2*.py','tests/momentum2.test.js','.github/workflows/momentum2.yml','docs/MOMENTUM2_PROTOCOL.md']
   schedule:
     - cron: '7,27,47 0-22 * * 1-6'
 permissions:
@@ -28,8 +28,8 @@ jobs:
       - run: python -m pip install -r requirements.txt playwright==1.56.0
       - name: Verify portfolio rules, clock, split returns, fees, no lookahead and no duplicate trades
         run: |
-          python -m py_compile momentum2.py momentum2_data.py momentum2_strategy.py momentum2_portfolio.py momentum2_publish.py momentum2_replay.py momentum2_private.py
-          python -m unittest discover -s tests -p test_momentum2.py -v
+          python -m py_compile momentum2.py momentum2_data.py momentum2_strategy.py momentum2_portfolio.py momentum2_publish.py momentum2_replay.py momentum2_private.py momentum2_profiles.py momentum2_watch.py momentum2_verify_production.py
+          python -m unittest discover -s tests -p "test_momentum2*.py" -v
           node --check public/momentum2.js
           node --test tests/momentum2.test.js
       - name: Mobile and desktop dashboard verification with isolated inputs
@@ -127,6 +127,12 @@ jobs:
           if test -f momentum2_recovery/cache.sealed; then
             python cache_momentum_inputs.py unseal --sealed momentum2_recovery/cache.sealed --cache-dir .momentum2_market_cache
           fi
+      - name: Confirm provider configuration without logging credentials
+        run: |
+          python - <<'PY'
+          import os
+          print('FINNHUB_KEY_CONFIGURED',bool(os.getenv('FINNHUB_API_KEY')),flush=True)
+          PY
       - name: Screen the dated full US universe and process all three paper portfolios
         run: |
           budget=2100

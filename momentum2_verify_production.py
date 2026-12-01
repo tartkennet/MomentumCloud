@@ -37,7 +37,7 @@ def main():
     secret=owner_ci_access()
     headers={"cache-control":"no-cache","x-vercel-protection-bypass":secret}
     current=None
-    for attempt in range(12):
+    for poll_number in range(12):
         response=requests.get(base+"/api/momentum2",params={"verification":str(time.time_ns())},timeout=(5,20),headers=headers,allow_redirects=False)
         if response.status_code==200:
             current=response.json()
