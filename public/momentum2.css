@@ -5,6 +5,7 @@ main { max-width: 1440px; }
 .status-card .badge { white-space: normal; }
 .summary-grid, .model-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:1rem; }
 .summary-grid .card, .model-grid .card { margin:0; }
+.model-grid .card { min-width:0; }
 .stat-number { display:block; font-size:clamp(1.3rem,2.5vw,2rem); font-weight:700; overflow-wrap:anywhere; }
 .caption, #freshness { overflow-wrap:anywhere; }
 .model-grid h2 { font-size:1.2rem; }

@@ -4,8 +4,13 @@ from datetime import datetime,timezone
 from momentum2_data import calendar
 
 
-def dispatch_due(now,cal,running,last_completed_at,complete):
+def dispatch_due(now,cal,running,last_completed_at,complete,close_verified=False):
     if running:return False
+    if cal.get("regular_close"):
+        since_close=(now-datetime.fromisoformat(cal["regular_close"])).total_seconds()
+        if since_close>=0:
+            return since_close>=900 and not close_verified and (
+                last_completed_at is None or (now-last_completed_at).total_seconds()>=600)
     if not complete:return True
     if not cal['trading']:return False
     return last_completed_at is None or (now-last_completed_at).total_seconds()>=300
@@ -21,7 +26,6 @@ def main():
         cal=calendar(now)
         if cal['current_session'] is None or now.date().isoformat()!=today:return
         close=datetime.fromisoformat(cal['regular_close'])
-        if (now-close).total_seconds()>1200:return
         if time.monotonic()-started>210*60:
             gh('workflow','run','momentum2_watch.yml','--ref','main','--repo',repo)
             print('WATCH_HANDOFF',now.isoformat(),flush=True)
@@ -36,14 +40,17 @@ def main():
         if len(bad)==3 and all(r['conclusion']=='failure' for r in bad):raise RuntimeError('REPEATED_PAPER_JOB_FAILURE')
         # Successful full screening is visible without decrypting financial records.
         complete=False
+        close_verified=False
         try:
             branch='momentum2-observed-snapshots'
             meta=json.loads(gh('api','repos/'+repo+'/contents/momentum2-current-manifest.json?ref='+branch,'-H','Accept: application/vnd.github.raw+json'))
             record=meta['run']+'-'+str(meta['attempt'])
             proof=json.loads(gh('api','repos/'+repo+'/contents/momentum2-journal/'+record+'.json?ref='+branch,'-H','Accept: application/vnd.github.raw+json'))
             complete=bool(proof.get('screening',{}).get('complete') and proof.get('screening',{}).get('profile_coverage',0)>=.90)
+            close_verified=proof.get('verified_close')==cal['current_session']
         except (subprocess.CalledProcessError,KeyError,ValueError):pass
-        if dispatch_due(now,cal,running,last,complete):
+        if now>=close and close_verified:return
+        if dispatch_due(now,cal,running,last,complete,close_verified):
             gh('workflow','run','momentum2.yml','--ref','main','--repo',repo)
             print('WATCH_DISPATCH',now.isoformat(),'complete',complete,'trading',cal['trading'],flush=True)
             time.sleep(60)

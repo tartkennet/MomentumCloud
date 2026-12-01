@@ -35,6 +35,7 @@ def calendar(now):
     opened = exchange.session_open(session).to_pydatetime() if session is not None else None
     closed = exchange.session_close(session).to_pydatetime() if session is not None else None
     return dict(exchange="XNYS", expected_close=day.date().isoformat(),
+                expected_close_at=exchange.session_close(day).isoformat(),
                 sessions=[d.date().isoformat() for d in days if d <= day],
                 trading_days=[d.date().isoformat() for d in days],
                 current_session=today.isoformat() if session is not None else None,
@@ -315,13 +316,13 @@ def fx_rates(root, now):
     return result
 
 
-def validate_quote(quote, now, committed, market):
+def validate_quote(quote, now, committed, market, valuation=False):
     timestamp = datetime.fromisoformat(quote["as_of"])
     if timestamp.tzinfo is None or timestamp>now or timestamp<=datetime.fromisoformat(committed):
         raise DataBlocked("QUOTE_PRECEDES_DECISION_OR_IS_FUTURE")
     if timestamp.astimezone(NY).date()!=now.astimezone(NY).date():
         raise DataBlocked("QUOTE_WRONG_SESSION")
-    if not market["trading"] or not (datetime.fromisoformat(market["regular_open"]) < timestamp < datetime.fromisoformat(market["regular_close"])):
+    if (not valuation and not market["trading"]) or not (datetime.fromisoformat(market["regular_open"]) < timestamp < datetime.fromisoformat(market["regular_close"])):
         raise DataBlocked("QUOTE_OUTSIDE_EXCHANGE_SESSION")
     age = (now-timestamp).total_seconds()
     if age>RULES["quote_max_age_seconds"]:
@@ -331,11 +332,11 @@ def validate_quote(quote, now, committed, market):
     return dict(quote, observed_at=now.isoformat(), delay_seconds=age, provisional=True)
 
 
-def execution_quote(client, ticker, now, committed, market):
+def execution_quote(client, ticker, now, committed, market, valuation=False):
     entered=time.monotonic()
     def observed(quote):
         received_at=now+timedelta(seconds=max(0.,time.monotonic()-entered))
-        return validate_quote(quote,received_at,committed,calendar(received_at))
+        return validate_quote(quote,received_at,committed,calendar(received_at),valuation=valuation)
     failures=[]
     if os.getenv("FINNHUB_API_KEY"):
         from momentum2_profiles import Finnhub

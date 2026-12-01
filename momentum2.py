@@ -314,6 +314,9 @@ def run(args):
         atomic_json(out/"state.json",state)
         report = report_for(state,coverage,rankings,exclusions,market,fx,now,independent,
                             [] if data_ready else ["SCREENING_INPUTS_INCOMPLETE"])
+        from momentum2_valuation import refresh
+        prior = read_json(previous/"report.json") if (previous/"report.json").exists() else {}
+        refresh(report,state,market,fx,prior)
         atomic_json(out/"report.json",report)
         atomic_json(out/"diagnostics.json",dict(source_status=market.status,coverage=coverage,requests=market.client.calls))
         print("MOMENTUM2_RESULT",json.dumps(dict(status=report["status"],price_as_of=market.day,

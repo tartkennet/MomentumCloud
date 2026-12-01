@@ -44,7 +44,13 @@ function timing(data, now = Date.now()) {
     }
   }
   const scheduled = attempts.length ? new Date(Math.min(...attempts)).toISOString() : null;
+  const open = Date.parse(c.regular_open), close = Date.parse(c.regular_close);
+  const quarter = (Math.floor(now / 900000) + 1) * 900000;
+  const nextValuation = now >= open && now < close && quarter < close ? quarter :
+    now >= open && data.valuation_update?.verified_close !== c.current_session && now < close + 3 * 3600000
+      ? Math.max(close + 900000, quarter) : Date.parse(c.next_open);
   return {checked_at: new Date(now).toISOString(), next_attempt: scheduled,
+    next_valuation: Number.isFinite(nextValuation) ? new Date(nextValuation).toISOString() : null,
     next_exchange_open: c.next_open || null, next_exchange_close: c.next_close || null,
     delayed: !Number.isFinite(age) || age < 0 || age > (now < Date.parse(c.next_open) ? 96 : 26) * 3600000,
     close_data_delayed: Boolean(Number.isFinite(nextClose) && now > nextClose + 10 * 3600000)};

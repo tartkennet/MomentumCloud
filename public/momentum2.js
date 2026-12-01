@@ -24,9 +24,14 @@ function cards(items){
 }
 function drawChart(){
   const colors=['#387da0','#548b71','#b77c38','#895f9e','#858d43'];
-  const lines=Object.entries(data.accounts||{}).map(([m,a])=>({name:'Modell '+m,rows:a.curve||[]}));
+  const lines=Object.entries(data.accounts||{}).map(([m,a])=>{
+    const rows=[...(a.curve||[])];
+    if(a.valuation_point&&!rows.some(p=>p.date===a.valuation_point.date))rows.push(a.valuation_point);
+    if(rows.length===1&&Number.isFinite(data.initial_sek))rows.unshift({date:'Start',nav_sek:data.initial_sek});
+    return {name:'Modell '+m,rows};
+  });
   lines.push(...Object.entries(data.benchmarks||{}).map(([name,b])=>({name,rows:b.status==='VERIFIED'?b.curve:[]})));
-  const dates=[...new Set(lines.flatMap(l=>l.rows.map(r=>r.date)))].sort();
+  const dates=[...new Set(lines.flatMap(l=>l.rows.map(r=>r.date)))].sort((a,b)=>a==='Start'?-1:b==='Start'?1:a.localeCompare(b));
   if(dates.length<2){$('chart').innerHTML='<p class="caption">Diagrammet börjar efter två observerade värderingar.</p>';$('legend').replaceChildren();return;}
   const values=lines.flatMap(l=>l.rows.map(r=>r.nav_sek)).filter(Number.isFinite);
   const low=Math.min(...values),high=Math.max(...values),span=high-low||1;
@@ -117,17 +122,25 @@ function capitalPreview(){
 function render(){
   const a=data.accounts?.A||{},s=a.statistics||{},c=data.screening||{};
   $('status').textContent=data.delivery?.verified?(data.status==='PRESTART'?'START 1 DECEMBER · PAPER ONLY':data.status==='DATA_BLOCKED'?'DATA BLOCKED':data.status==='PAPER_ACTIVE'?'PAPER ACTIVE':'PAPER · VÄNTAR PÅ KÖPKURSER'):'VERIFIERAD JOURNAL SAKNAS';
-  $('freshness').textContent='Senast lyckade körning '+time(data.last_success_at)+' · kursdatum '+(data.price_as_of||'—')+' · förväntat kursdatum '+(data.expected_price_as_of||'—');
+  const marks=data.valuation_update||{};
+  $('freshness').textContent='Senaste kurshämtning '+time(marks.observed_at)+' · screening '+(data.price_as_of||'—')+
+    (marks.status==='CLOSE_PENDING'?' · inväntar verifierad stängningskurs':marks.status==='CLOSE_VERIFIED'?' · verifierad stängningskurs':'');
   $('error').textContent=[...(data.errors||[]),...(data.operations?.delayed?['Automatisk uppdatering är försenad.']:[])].join(' · ');
   $('primary-metrics').innerHTML=cards([['Portföljvärde',kr(a.nav_sek)],['Sedan start',pct(s.total_return_pct)],['Dagens avkastning',kr(s.daily_change_sek)+' · '+pct(s.daily_return_pct)],['Kassa',kr(a.cash_sek)]]);
   $('invested').textContent=(a.positions?.length||0)+' av 10 innehav · kassa '+pct(a.cash_pct);
-  $('positions').innerHTML=a.positions?.length?table(['Aktie','Antal','Värde','Utveckling','Poäng','Exitnivå USD'],a.positions.map(p=>[esc(p.ticker),esc(p.quantity),esc(kr(p.value_sek)),esc(pct(p.return_pct)),number(p.score),number(p.exit_level)])):'<p>Portföljen har inga bokförda aktieköp ännu.</p>';
+  const positions=v=>table(['Aktie','Antal','Kurs USD','Inköp USD','Värde','Idag','Sedan köp','Valutapåverkan','Poäng','Exitnivå USD'],(v.positions||[]).map(p=>[
+    esc(p.ticker),esc(p.quantity),number(p.price_usd)+'<small>'+esc(time(p.price_as_of))+(p.price_delayed?' · fördröjd':'')+'</small>',
+    number(p.purchase_price_usd),esc(kr(p.value_sek)),esc(kr(p.daily_change_sek)+' · '+pct(p.daily_return_pct)),
+    esc(pct(p.return_pct)),esc(kr(p.fx_effect_sek)),number(p.score),number(p.exit_level)]));
+  $('positions').innerHTML=positions(a);
   $('coverage').innerHTML=cards([['Totalt universum',number(c.total,0)],['Faktiskt analyserade',number(c.analyzed,0)],['Kvalificerade',number(c.qualified,0)],['Exkluderade',number(c.excluded,0)]]);
   $('scope').textContent=(c.scope||'Den första breda screeningen pågår. Saknade antal ersätts med streck.')+
     (Number.isFinite(c.unresolved_inputs)?' · '+c.unresolved_inputs+' poster har olösta datakrav. Verifierade bolagsprofiler '+number(c.profile_resolved,0)+' av '+number(c.profile_candidates,0)+'.':'');
   $('model-cards').innerHTML=Object.entries(data.accounts||{}).map(([m,v])=>'<article class="card"><p class="eyebrow">MODELL '+esc(m)+'</p><h2>'+esc(v.name)+'</h2><dl>'+
-    fact('Portföljvärde',kr(v.nav_sek))+fact('Totalavkastning',pct(v.statistics?.total_return_pct))+fact('Investerat kapital',pct(Number.isFinite(v.cash_pct)?100-v.cash_pct:null))+
-    fact('Marknadsregim',v.exposure_target===1?'RISK ON':'RISK OFF · gradvis exponering')+fact('Målexponering',pct(v.exposure_target*100))+fact('Bokförda köp och sälj',String(v.trades?.length||0))+'</dl></article>').join('');
+    fact('Portföljvärde',kr(v.nav_sek))+fact('Totalavkastning',pct(v.statistics?.total_return_pct))+fact('Kontantandel',pct(v.cash_pct))+
+    fact('Idag',kr(v.statistics?.daily_change_sek)+' · '+pct(v.statistics?.daily_return_pct))+
+    fact('Marknadsregim',v.exposure_target===1?'RISK ON':'RISK OFF · gradvis exponering')+fact('Målexponering',pct(v.exposure_target*100))+fact('Bokförda köp och sälj',String(v.trades?.length||0))+
+    '</dl><details><summary>Innehav</summary><div style="overflow-x:auto">'+positions(v)+'</div></details></article>').join('');
   $('benchmarks').innerHTML=Object.entries(data.benchmarks||{}).map(([name,b])=>'<p><strong>'+esc(name)+'</strong> · '+esc(b.status)+(b.reason?' · '+esc(b.reason):'')+'</p>').join('');
   const allTrades=Object.entries(data.accounts||{}).flatMap(([m,v])=>(v.trades||[]).map(t=>({...t,model:m}))).sort((a,b)=>b.recorded_at.localeCompare(a.recorded_at));
   $('trades').innerHTML=table(['Tid','Modell','Aktie','Sida','Antal','Kurs USD','USD/SEK','Kostnad SEK','Poäng','Skäl'],allTrades.map(t=>[esc(time(t.recorded_at)),esc(t.model),esc(t.ticker),esc(t.side),esc(t.quantity),number(t.price_usd),number(t.fx_usdsek,4),number(t.fees_sek),number(t.score),esc(t.reason)+'<small>Kurs från '+esc(time(t.quote_as_of))+' · '+esc(t.quote_source)+'</small>']));
@@ -148,7 +161,7 @@ function render(){
     table(['Modell','Såld aktie','Sedan försäljning'],(evaluation.early_exit_followup||[]).map(r=>[esc(r.model),esc(r.ticker),esc(pct(r.subsequent_price_change_pct))]));
   $('daily-report').innerHTML='<p>'+esc((a.positions?.length||0)+' innehav, '+(allTrades.filter(t=>t.session===data.price_as_of).length)+' affärer på kursdatumet och '+(c.qualified??'—')+' verifierade kandidater.')+'</p><p>Kassaskäl · '+esc(a.cash_reason||'Inväntar uppdatering')+'</p>';
   const op=data.operations||{};
-  $('run-status').innerHTML=fact('Senast lyckade körning',time(data.last_success_at))+fact('Nästa schemalagda försök',time(op.next_attempt))+fact('Nästa börsöppning',time(op.next_exchange_open))+
+  $('run-status').innerHTML=fact('Senast lyckade körning',time(data.last_success_at))+fact('Nästa planerade kursfönster',time(op.next_valuation))+fact('Nästa börsöppning',time(op.next_exchange_open))+
     fact('Nästa börsstängning',time(op.next_exchange_close))+fact('Nästa ombalansering',a.next_rebalance||(!a.trades?.length?data.start_date:'Inväntar journaluppdatering'))+fact('Bokföringskontroll',data.accounting_audit?.status||'Väntar')+fact('Källkörning',data.journal_evidence?.run||'Väntar');
   $('sources').innerHTML='<p>Historiska kurser · '+esc(data.source_capabilities?.historical_daily||'Inväntar kontroll')+'</p><p>Köp- och säljkurser · '+esc(data.source_capabilities?.intraday||'Inväntar kontroll')+'</p><p>Valutafix · '+esc(data.fx?.source||'—')+' · '+esc(data.fx?.date||'—')+'</p>'+
     table(['Källa','Status','Kursdatum'],(data.sources||[]).map(r=>[esc(r.source),esc(r.status),esc(r.as_of||r.available||'—')]));
