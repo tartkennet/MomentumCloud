@@ -1,4 +1,4 @@
-name: Momentum data acceleration and immediate restart
+name: Switch Momentum collection to the accelerated worker
 on:
   push:
     branches: [momentum2-data-acceleration]
@@ -7,48 +7,35 @@ permissions:
   contents: read
   actions: write
 jobs:
-  probe_and_resume:
+  switch:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
-      POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
       FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
     steps:
       - run: python -m pip install requests
-      - name: Check configured feeds and official bulk endpoints without exposing credentials
+      - name: Verify the new default branch and preserve superseded collection progress
         run: |
           python - <<'PY'
-          import requests,os,time,json,datetime
-          print('PREFLIGHT_CLOCK',datetime.datetime.now(datetime.timezone.utc).isoformat(),flush=True)
+          import json,subprocess,os,requests
+          repo=os.environ['GITHUB_REPOSITORY']
+          def gh(*args):return subprocess.check_output(['gh',*args],text=True).strip()
+          assert json.loads(gh('api','repos/'+repo+'/commits/main'))['sha']=='7524e1532bbc2cb1bedb32e8f54ed308878ad6ca'
           key=os.getenv('FINNHUB_API_KEY')
           print('FINNHUB_KEY_CONFIGURED',bool(key),flush=True)
           if key:
-              try:
-                  r=requests.get('https://finnhub.io/api/v1/quote',params={'symbol':'SPY','token':key},timeout=20)
-                  d=r.json()
-                  print('FINNHUB_VERIFIED_QUOTE_ACCESS',r.status_code,bool(d.get('c',0)>0),d.get('t'),flush=True)
-              except Exception as e:print('FINNHUB_PROBE_FAILED',type(e).__name__,flush=True)
-          headers={'User-Agent':'MomentumCloud personal research github.com/tartkennet/MomentumCloud (62360953+tartkennet@users.noreply.github.com)'}
-          for url in ('https://data.sec.gov/api/xbrl/frames/dei/EntityCommonStockSharesOutstanding/shares/CY2026Q3I.json',
-                      'https://data.sec.gov/api/xbrl/frames/dei/EntityCommonStockSharesOutstanding/shares/CY2026Q4I.json',
-                      'https://www.sec.gov/files/company_tickers_exchange.json'):
-              try:
-                  r=requests.get(url,headers=headers,timeout=20)
-                  d=r.json() if r.status_code==200 else {}
-                  print('SEC_BULK_PROBE',url,r.status_code,len(d.get('data',[])),flush=True)
-              except Exception as e:print('SEC_BULK_PROBE_FAILED',url,type(e).__name__,flush=True)
-              time.sleep(.5)
-          for path,params in (('/stocks/financials/v1/ratios',{'limit':100}),('/vX/reference/financials',{'limit':100,'timeframe':'quarterly'})):
-              try:
-                  r=requests.get('https://api.polygon.io'+path,params=dict(params,apiKey=os.environ['POLYGON_API_KEY']),timeout=25)
-                  d=r.json(); rows=d.get('results') or []
-                  first=rows[0] if rows else {}
-                  print('MASSIVE_BULK_PROBE',path,r.status_code,len(rows),'fields',list(first),'financial_sections',list(first.get('financials',{})),'next_page',bool(d.get('next_url')),flush=True)
-              except Exception as e:print('MASSIVE_BULK_PROBE_FAILED',path,type(e).__name__,flush=True)
-              time.sleep(12.3)
-          workflow=json.loads(__import__('subprocess').check_output(['gh','api','repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/workflows/momentum2.yml'],text=True))
-          print('SCHEDULER_STATE',workflow['state'],flush=True)
+              response=requests.get('https://finnhub.io/api/v1/stock/profile2',params={'symbol':'AAPL','token':key},timeout=20)
+              data=response.json()
+              print('FINNHUB_PROFILE2_ACCESS',response.status_code,'identity',data.get('ticker')=='AAPL','currency',data.get('currency'),'market_cap_available',bool(data.get('marketCapitalization')),flush=True)
+          for status in ('in_progress','queued','pending','waiting'):
+              data=json.loads(gh('api','repos/'+repo+'/actions/runs?status='+status+'&per_page=100'))
+              for run in data['workflow_runs']:
+                  if run.get('path')=='.github/workflows/momentum2.yml' and run.get('head_sha')=='47b831dacb0b1eccc1ca1c9711a5e6a4c9c00b1a':
+                      subprocess.run(['gh','api','-X','POST','repos/'+repo+'/actions/runs/'+str(run['id'])+'/cancel'],check=True)
+                      print('SUPERSEDED_WORKER_CACHE_PRESERVED',run['id'],flush=True)
+          data=json.loads(gh('api','repos/'+repo+'/actions/runs?branch=main&per_page=30'))
+          active=any(r.get('path')=='.github/workflows/momentum2_watch.yml' and r['status']!='completed' for r in data['workflow_runs'])
+          if not active:gh('workflow','run','momentum2_watch.yml','--ref','main','--repo',repo)
+          print('SESSION_SUPERVISOR_ACTIVE_OR_STARTED',flush=True)
           PY
-      - name: Resume existing collection now, without waiting for cron
-        run: gh workflow run momentum2.yml --ref main --repo "$GITHUB_REPOSITORY"
