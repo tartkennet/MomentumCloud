@@ -332,6 +332,10 @@ def validate_quote(quote, now, committed, market):
 
 
 def execution_quote(client, ticker, now, committed, market):
+    entered=time.monotonic()
+    def observed(quote):
+        received_at=now+timedelta(seconds=max(0.,time.monotonic()-entered))
+        return validate_quote(quote,received_at,committed,calendar(received_at))
     failures=[]
     if os.getenv("FINNHUB_API_KEY"):
         from momentum2_profiles import Finnhub
@@ -340,13 +344,13 @@ def execution_quote(client, ticker, now, committed, market):
             source=Finnhub();client.finnhub=source
         cached=source.quote_cache.get(ticker)
         if cached and (now-datetime.fromisoformat(cached["as_of"])).total_seconds()<=60:
-            try:return validate_quote(cached,now,committed,market)
+            try:return observed(cached)
             except DataBlocked:pass
         try:
             data=source.get("/quote",{"symbol":ticker})
             quote=dict(ticker=ticker,price=data["c"],as_of=datetime.fromtimestamp(data["t"],timezone.utc).isoformat(),
                 source="Finnhub quote",mode="OBSERVED_LAST_PRICE_PAPER_ASSUMPTION")
-            result=validate_quote(quote,now,committed,market)
+            result=observed(quote)
             source.quote_cache[ticker]=quote
             return result
         except (DataBlocked,KeyError,ValueError,TypeError) as error:
@@ -368,7 +372,7 @@ def execution_quote(client, ticker, now, committed, market):
         row = rows[0]
         result = dict(ticker=ticker, price=row["c"], as_of=datetime.fromtimestamp((row["t"]+60000)/1000,timezone.utc).isoformat(),
                       source="Massive completed unadjusted minute", mode="DELAYED_MINUTE_PAPER_ASSUMPTION")
-        return validate_quote(result,now,committed,market)
+        return observed(result)
     except DataBlocked as exc:
         failures.append(str(exc))
         if str(exc)=="MASSIVE_HTTP_403":
@@ -386,7 +390,7 @@ def execution_quote(client, ticker, now, committed, market):
             stamp = pd.Timestamp(trade["t"]).to_pydatetime().isoformat()
             result = dict(ticker=ticker,price=trade["p"],as_of=stamp,source="Alpaca IEX",
                           mode="SINGLE_EXCHANGE_OBSERVED_PAPER_ASSUMPTION")
-            return validate_quote(result,now,committed,market)
+            return observed(result)
         except (requests.RequestException, ValueError, KeyError, DataBlocked):
             failures.append("ALPACA_QUOTE_UNAVAILABLE")
     else:

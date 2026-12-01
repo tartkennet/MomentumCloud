@@ -47,12 +47,33 @@ class AccelerationTests(unittest.TestCase):
             source.get=lambda *args:dict(c=20,t=int((now-timedelta(days=1)).timestamp()))
             with self.assertRaises(DataBlocked):execution_quote(client,'TEST',now,'2026-11-30T22:00:00+00:00',cal)
 
+    def test_quote_arriving_during_a_slow_request_is_not_mistaken_for_future_data(self):
+        now=datetime(2026,12,1,15,tzinfo=timezone.utc)
+        source=SimpleNamespace(quote_cache={},get=lambda *args:dict(c=20,t=int((now+timedelta(seconds=2)).timestamp())))
+        client=SimpleNamespace(finnhub=source)
+        with patch.dict(os.environ,{"FINNHUB_API_KEY":"ISOLATED_TEST"},clear=True),patch("momentum2_data.time.monotonic",side_effect=[100.,103.]):
+            quote=execution_quote(client,"TEST",now,"2026-12-01T14:00:00+00:00",calendar(now))
+        self.assertEqual(quote["delay_seconds"],1.)
+
     def test_supervisor_resumes_incomplete_collection_but_waits_for_exchange_when_ready(self):
         now=datetime(2026,12,1,12,tzinfo=timezone.utc)
         self.assertTrue(dispatch_due(now,{'trading':False},False,None,False))
         self.assertFalse(dispatch_due(now,{'trading':False},False,None,True))
         self.assertFalse(dispatch_due(now,{'trading':True},True,None,True))
         self.assertTrue(dispatch_due(now,{'trading':True},False,now-timedelta(minutes=6),True))
+
+    def test_first_basket_verification_requires_ten_real_dated_fills_in_every_model(self):
+        from momentum2_verify_production import initial_baskets_complete
+        trades=[dict(ticker="TEST"+str(i),side="BUY",session="2026-12-01",quantity=1,
+            broker_orders_enabled=False,live_approved=False,decision_at="2026-12-01T12:00:00+00:00",
+            quote_as_of="2026-12-01T14:40:00+00:00",recorded_at="2026-12-01T14:40:01+00:00") for i in range(10)]
+        report=dict(accounting_audit={"status":"PASS"},accounts={m:dict(trades=trades[:]) for m in ("A","B","C")})
+        self.assertTrue(initial_baskets_complete(report))
+        report["accounts"]["C"]["trades"]=trades[:9]
+        self.assertFalse(initial_baskets_complete(report))
+        report["accounts"]["C"]["trades"]=trades[:9]+[dict(trades[9],session="2026-12-02")]
+        self.assertFalse(initial_baskets_complete(report))
+        self.assertFalse(initial_baskets_complete({}))
 
     def test_production_verifier_preserves_the_string_attempt_during_polling(self):
         import momentum2_verify_production as verify
