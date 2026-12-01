@@ -105,7 +105,7 @@ function capitalPreview(){
     row.quantity=Math.max(1,row.quantity-Math.max(1,Math.ceil((total-budget)/(row.price*1.004))));
     total=rows.reduce((sum,r)=>sum+reserve(r),0);
   }
-  const incomplete=data.screening?.complete!==true||data.screening?.profile_coverage<.90;
+  const incomplete=data.ranking_verification?.verified!==true;
   $('capital-preview').innerHTML=(incomplete?'<p>Preliminärt delurval: hela screeningen återstår.</p>':'')+
     '<p>'+rows.length+' rankade positioner · minst en hel aktie per position: '+esc(kr(minimum))+
     ' · föreslagen köpreserv '+esc(kr(total))+' · kapitalunderskott '+esc(kr(Math.max(0,minimum-capital)))+

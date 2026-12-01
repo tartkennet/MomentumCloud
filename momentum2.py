@@ -324,7 +324,9 @@ def run(args):
         message=str(exc)
         code = message if isinstance(exc,(DataBlocked,ValueError)) and re.fullmatch(r"[A-Z0-9_:,.| -]+",message) else type(exc).__name__
         prior = read_json(previous/"report.json") if (previous/"report.json").exists() else read_json("public/data/momentum2.json")
-        prior.update(status="DATA_BLOCKED",checked_at=now.isoformat(),errors=[code],collection_failed=True)
+        prior.update(status="DATA_BLOCKED",checked_at=now.isoformat(),errors=[code],collection_failed=True,
+                     ranking_verification=dict(verified=False,as_of=prior.get("price_as_of"),reason=code),
+                     expected_price_as_of=calendar(now)["expected_close"])
         atomic_json(out/"report.json",prior)
         atomic_json(out/"diagnostics.json",dict(status="DATA_BLOCKED",code=code))
         # Restore the entire accepted state if any part of this run failed.
