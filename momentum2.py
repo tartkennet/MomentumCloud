@@ -241,7 +241,9 @@ def run(args):
         atomic_json(out/"state.json",state)
         atomic_json(out/"report.json",report)
         update = report.get("valuation_update",{})
-        print("MOMENTUM2_CLOSE",json.dumps({k:v for k,v in update.items() if k!="quotes"}),flush=True)
+        diagnostics = {k:v for k,v in update.items() if k!="quotes"}
+        atomic_json(out/"diagnostics.json",diagnostics)
+        print("MOMENTUM2_CLOSE",json.dumps(diagnostics),flush=True)
         return
     try:
         market = Market(args.cache,now,budget_seconds=args.budget).load()

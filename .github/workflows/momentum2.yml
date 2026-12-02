@@ -200,6 +200,21 @@ jobs:
       - name: Verify published dashboard and API after publication
         if: success() && github.ref == 'refs/heads/main'
         run: python momentum2_verify_production.py
+      - name: Queue a separate screening run after a newly verified close
+        if: success() && github.ref == 'refs/heads/main'
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          current=json.loads(Path("momentum2_output/report.json").read_text())
+          prior_path=Path("momentum2_previous/report.json")
+          prior=json.loads(prior_path.read_text()) if prior_path.exists() else {}
+          day=current.get("valuation_update", {}).get("verified_close")
+          changed=day!=prior.get("valuation_update", {}).get("verified_close")
+          if day and day!=current.get("price_as_of") and (changed or os.environ["GITHUB_EVENT_NAME"]=="push"):
+              subprocess.run(["gh","workflow","run","momentum2.yml","--ref","main",
+                              "--repo",os.environ["GITHUB_REPOSITORY"]],check=True)
+          PY
       - uses: actions/upload-artifact@v4
         if: always() && github.ref == 'refs/heads/main'
         with:
