@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths: ['momentum2_watch.py','.github/workflows/momentum2_watch.yml']
   schedule:
-    - cron: '13 9,13,17 * * 1-5'
+    - cron: '13 4,5,9,13,17 * * 1-6'
 permissions:
   actions: write
   contents: read

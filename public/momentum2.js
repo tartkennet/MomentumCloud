@@ -135,11 +135,15 @@ function capitalPreview(){
 
 function render(){
   const a=data.accounts?.A||{},s=a.statistics||{},c=data.screening||{};
-  $('status').textContent=data.delivery?.verified?(data.status==='PRESTART'?'START 1 DECEMBER · PAPER ONLY':data.status==='DATA_BLOCKED'?'DATA BLOCKED':data.status==='PAPER_ACTIVE'?'PAPER ACTIVE':'PAPER · VÄNTAR PÅ KÖPKURSER'):'VERIFIERAD JOURNAL SAKNAS';
   const marks=data.valuation_update||{};
-  $('freshness').textContent='Senaste kurshämtning '+time(marks.observed_at)+' · screening '+(data.price_as_of||'—')+
-    (marks.status==='CLOSE_PENDING'?' · inväntar verifierad stängningskurs':marks.status==='CLOSE_VERIFIED'?' · verifierad stängningskurs':'');
-  $('error').textContent=[...(data.errors||[]),...(data.operations?.delayed?['Automatisk uppdatering är försenad.']:[])].join(' · ');
+  $('status').textContent=data.delivery?.verified?(marks.status==='CLOSE_VERIFIED'?'VÄRDERING · STÄNGNING VERIFIERAD':
+    marks.status==='CLOSE_PENDING'?'VÄRDERING · INVÄNTAR STÄNGNINGSKURSER':'PAPERPORTFÖLJ'):'VERIFIERAD JOURNAL SAKNAS';
+  $('freshness').textContent=marks.status==='CLOSE_VERIFIED'
+    ? 'Stängningsdatum '+marks.verified_close+' · hämtad '+time(marks.observed_at)
+    : 'Senaste kurshämtning '+time(marks.observed_at)+(marks.target_close?' · inväntar '+marks.target_close:'');
+  $('error').textContent='Screening · '+(data.ranking_verification?.verified&&data.price_as_of===data.expected_price_as_of
+    ? 'verifierad '+data.price_as_of : 'inväntar kompletta data för '+(data.expected_price_as_of||'senaste handelsdagen'))+
+    (marks.close_error?' · Kurshämtningen försöker igen.':'');
   $('primary-metrics').innerHTML=cards([['Portföljvärde',kr(a.nav_sek)],['Sedan start',pct(s.total_return_pct)],['Dagens avkastning',kr(s.daily_change_sek)+' · '+pct(s.daily_return_pct)],['Kassa',kr(a.cash_sek)]]);
   $('invested').textContent=(a.positions?.length||0)+' av 10 innehav · kassa '+pct(a.cash_pct);
   const delayed=p=>p.price_delayed||(

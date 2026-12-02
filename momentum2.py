@@ -233,6 +233,16 @@ def run(args):
     state["previous_state_sha256"] = digest(old) if old else None
     audit(state)
     atomic_json(out/"state.json",state)
+    if args.valuation_only:
+        from momentum2_valuation import close_report
+        prior = read_json(previous/"report.json") if (previous/"report.json").exists() else read_json("public/data/momentum2.json")
+        report = close_report(state,prior,args.cache,now)
+        report["accounting_audit"] = audit(state)
+        atomic_json(out/"state.json",state)
+        atomic_json(out/"report.json",report)
+        update = report.get("valuation_update",{})
+        print("MOMENTUM2_CLOSE",json.dumps({k:v for k,v in update.items() if k!="quotes"}),flush=True)
+        return
     try:
         market = Market(args.cache,now,budget_seconds=args.budget).load()
         fx = fx_rates(args.cache,now)
@@ -347,4 +357,5 @@ if __name__=="__main__":
     for name in ("cache","previous","output"):
         parser.add_argument("--"+name,required=True)
     parser.add_argument("--budget",type=int,default=2100)
+    parser.add_argument("--valuation-only",action="store_true")
     run(parser.parse_args())

@@ -2,6 +2,13 @@
 import json,os,subprocess,time
 from datetime import datetime,timezone
 from momentum2_data import calendar
+from momentum2_valuation import close_available
+
+
+def overnight_target(now,cal):
+    closed=datetime.fromisoformat(cal["expected_close_at"])
+    day=cal["expected_close"]
+    return day if 0<=(now-closed).total_seconds()<24*3600 else None
 
 
 def dispatch_due(now,cal,running,last_completed_at,complete,close_verified=False):
@@ -20,12 +27,11 @@ def main():
     repo=os.environ['GITHUB_REPOSITORY']
     def gh(*args):return subprocess.check_output(['gh',*args],text=True).strip()
     started=time.monotonic()
-    today=datetime.now(timezone.utc).date().isoformat()
     while True:
         now=datetime.now(timezone.utc)
         cal=calendar(now)
-        if cal['current_session'] is None or now.date().isoformat()!=today:return
-        close=datetime.fromisoformat(cal['regular_close'])
+        target=overnight_target(now,cal)
+        if not target and cal['current_session'] is None:return
         if time.monotonic()-started>210*60:
             gh('workflow','run','momentum2_watch.yml','--ref','main','--repo',repo)
             print('WATCH_HANDOFF',now.isoformat(),flush=True)
@@ -47,11 +53,24 @@ def main():
             record=meta['run']+'-'+str(meta['attempt'])
             proof=json.loads(gh('api','repos/'+repo+'/contents/momentum2-journal/'+record+'.json?ref='+branch,'-H','Accept: application/vnd.github.raw+json'))
             complete=bool(proof.get('screening',{}).get('complete') and proof.get('screening',{}).get('profile_coverage',0)>=.90)
-            close_verified=proof.get('verified_close')==cal['current_session']
+            close_verified=bool(target and proof.get('verified_close')==target)
         except (subprocess.CalledProcessError,KeyError,ValueError):pass
-        if now>=close and close_verified:return
-        if dispatch_due(now,cal,running,last,complete,close_verified):
-            gh('workflow','run','momentum2.yml','--ref','main','--repo',repo)
+        if target and close_verified and not cal['trading'] and (
+            cal['current_session']==target or now.astimezone(close_available(target).tzinfo).hour < 7
+        ):
+            return
+        if target and not close_verified:
+            due=not running and not close_verified and now>=close_available(target) and (
+                last is None or (now-last).total_seconds()>=600)
+            options=['-f','valuation_only=true']
+        elif cal['trading']:
+            due=dispatch_due(now,cal,running,last,complete)
+            options=[]
+        else:
+            due=False
+            options=[]
+        if due:
+            gh('workflow','run','momentum2.yml','--ref','main','--repo',repo,*options)
             print('WATCH_DISPATCH',now.isoformat(),'complete',complete,'trading',cal['trading'],flush=True)
             time.sleep(60)
         else:time.sleep(30)

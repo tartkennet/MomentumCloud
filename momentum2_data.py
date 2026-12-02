@@ -36,6 +36,10 @@ def calendar(now):
     closed = exchange.session_close(session).to_pydatetime() if session is not None else None
     return dict(exchange="XNYS", expected_close=day.date().isoformat(),
                 expected_close_at=exchange.session_close(day).isoformat(),
+                next_close_available=(datetime.combine(next_day.date()+timedelta(days=1),
+                    datetime.min.time(),NY)+timedelta(minutes=5)).isoformat(),
+                expected_close_available=(datetime.combine(day.date()+timedelta(days=1),
+                    datetime.min.time(),NY)+timedelta(minutes=5)).isoformat(),
                 sessions=[d.date().isoformat() for d in days if d <= day],
                 trading_days=[d.date().isoformat() for d in days],
                 current_session=today.isoformat() if session is not None else None,
