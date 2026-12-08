@@ -1,0 +1,29 @@
+'use strict';
+const el=id=>document.getElementById(id);
+const money=x=>Number.isFinite(x)?new Intl.NumberFormat('sv-SE',{style:'currency',currency:'SEK',maximumFractionDigits:2}).format(x):'Ej verifierat';
+const number=x=>Number.isFinite(x)?String(x):'Ej verifierat';
+function p(parent,txt){let e=document.createElement('p');e.textContent=txt;parent.append(e);return e}
+function title(parent,txt){let e=document.createElement('h2');e.textContent=txt;parent.append(e)}
+(async()=>{
+  try{
+    const res=await fetch('/api/momentum2-se',{cache:'no-store'});const d=await res.json();
+    if(!res.ok||d.market!=='SE'||!d.delivery?.verified)throw Error('Aktuell svensk serverjournal kan inte hämtas.');
+    el('status').textContent=d.status+' / PAPER ONLY';
+    el('freshness').textContent='Start: '+d.start_date+' · Journal: '+d.generated_at+' · Verifierad kursdag: '+(d.price_as_of||'saknas');
+    el('errors').textContent=(d.errors||[]).join(' · ');
+    for(const [m,a] of Object.entries(d.accounts)){
+      const c=document.createElement('article');c.className='card';title(c,'Modell '+m+(m==='A'?' · Huvudportfölj':''));
+      p(c,'Värde: '+money(a.nav_sek));p(c,'Kassa: '+money(a.cash_sek));p(c,'Avkastning sedan start: '+number(a.return_pct)+' %');
+      p(c,'Dagsförändring: '+money(a.daily_change_sek));p(c,'Kostnader: '+money(a.fees_sek));p(c,'Innehav: '+a.positions.length+' / 10');
+      p(c,'Vikter: '+Object.values(d.weights[m]).map(x=>Math.round(x*100)+' %').join(' / '));p(c,'Bokförda paper-affärer: '+a.trades.length);
+      for(const row of a.positions)p(c,row.ticker+' · '+row.quantity+' st · '+money(row.value_sek));
+      for(const row of a.trades)p(el('trades'),m+' · '+row.side+' '+row.quantity+' '+row.ticker+' · '+money(row.price_sek));
+      el('models').append(c);
+    }
+    const s=d.screening||{};
+    p(el('coverage'),'Totalt: '+number(s.total)+' · Analyserat: '+number(s.analyzed)+' · Verifierat kvalificerat: '+number(s.qualified)+' · Olöst: '+number(s.unresolved_inputs));
+    p(el('coverage'),'Referensdatum: '+(s.universe_as_of||'saknas'));
+    el('comparison').textContent='OMX Stockholm GI: '+d.benchmark.status+'. Backtest: '+d.historical_backtest.status;
+    for(const [k,v] of Object.entries(d.sources||{}))p(el('sources'),k+': '+v.status+(v.as_of?' · '+v.as_of:''));
+  }catch(e){el('status').textContent='DELIVERY BLOCKED';el('errors').textContent=e.message;}
+})();

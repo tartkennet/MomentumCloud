@@ -1,0 +1,65 @@
+"""Daily free-source checks; no historical price or incomplete rank promoted to live."""
+import json, tempfile, re, gzip, hashlib, io, os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from urllib.parse import urljoin,urlparse
+from html.parser import HTMLParser
+import requests
+import pandas as pd
+import exchange_calendars as xcals
+from sweden_reference import day_snapshot
+URL="https://tradereports.nasdaq.com/shares/trade-reports/post-trade"
+class Links(HTMLParser):
+    def __init__(self):super().__init__();self.links=[]
+    def handle_starttag(self,tag,attrs):
+        if tag=="a":
+            href=dict(attrs).get("href","")
+            if href:self.links.append(href)
+def check():
+    now=datetime.now(timezone.utc); today=now.astimezone(ZoneInfo("Europe/Stockholm")).date()
+    cal=xcals.get_calendar("XSTO"); sessions=cal.sessions_in_range(str(today-timedelta(days=15)),str(today))
+    day=str(sessions[-1].date())
+    if day!=str(today):return {"non_trading_day":True,"expected_price_as_of":day}
+    if now<cal.session_close(sessions[-1]).to_pydatetime()+timedelta(minutes=20):
+        return {"errors":["AWAITING_REGULAR_CLOSE"],"expected_price_as_of":day}
+    out={"expected_price_as_of":day,"sources":{},"screening":{"total":None,"analyzed":0,"qualified":None,"unresolved_inputs":None,"complete":False},"errors":[]}
+    with tempfile.TemporaryDirectory() as t:
+        sat=today-timedelta(days=(today.weekday()-5)%7)
+        try:
+            result=day_snapshot(str(sat),Path(t));out["sources"]["ESMA"]=result
+            if result["status"]=="VERIFIED_DATED_REFERENCE_SNAPSHOT":
+                ref=json.load(gzip.open(Path(t)/(str(sat)+".json.gz"),"rt"))
+                rows=[r for r in ref["records"] if r["currency"]=="SEK" and r["isin"] and (not r.get("termination") or r["termination"][:10]>day)]
+                total=len({r["isin"] for r in rows})
+                out["screening"].update(total=total,unresolved_inputs=total,universe_as_of=str(sat))
+        except Exception as e:out["sources"]["ESMA"]={"status":type(e).__name__}
+    try:
+        r=requests.get(URL,timeout=35); r.raise_for_status(); p=Links();p.feed(r.text)
+        links=[urljoin(URL,h) for h in p.links if day in h and "posttrade" in h.lower()]
+        daily=[h for h in links if not re.search(re.escape(day)+r"T\d{4}",h)]
+        source={"status":"DAILY_FILE_NOT_LINKED","http":r.status_code,"dated_links":len(links)}
+        if daily:
+            link=daily[0]
+            if urlparse(link).hostname not in ("tradereports.nasdaq.com","www.nasdaq.com"):raise ValueError("UNAPPROVED_LINK_HOST")
+            resp=requests.get(link,stream=True,timeout=(10,60));resp.raise_for_status()
+            h=hashlib.sha256();size=0; raw=Path(os.environ.get("RUNNER_TEMP","/tmp"))/"se-trades-day.bin"
+            with raw.open("wb") as f:
+                for chunk in resp.iter_content(1024*1024):
+                    size+=len(chunk)
+                    if size>200*1024**2:raise ValueError("DAILY_FILE_TOO_LARGE")
+                    h.update(chunk);f.write(chunk)
+            source=dict(status="DOWNLOADED_UNPARSED_POST_TRADE",bytes=size,sha256=h.hexdigest(),date=day)
+        out["sources"]["Nasdaq_regulatory"]=source
+    except Exception as e:out["sources"]["Nasdaq_regulatory"]={"status":type(e).__name__}
+    try:
+        r=requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",params={"id":"NASDAQOMXSGI","cosd":str(today-timedelta(days=550)),"coed":day},timeout=40);r.raise_for_status()
+        df=pd.read_csv(io.BytesIO(r.content));df=df.dropna(); latest=str(df.iloc[-1,0])
+        out["sources"]["OMXSGI"]={"status":"DATED_INDEX_LEVEL_AVAILABLE" if latest==day else "STALE_INDEX","as_of":latest,"observations":len(df)}
+    except Exception as e:out["sources"]["OMXSGI"]={"status":type(e).__name__}
+    out["errors"]=["DAILY_RAW_OHLC_AND_ACTIONS_NOT_RECONCILED","CURRENT_PROFILES_NOT_VERIFIED","COMPLETE_RANKING_NOT_VERIFIED"]
+    return out
+if __name__=="__main__":
+    try:out=check()
+    except Exception as e:out={"errors":["SOURCE_CHECK_FAILED",type(e).__name__]}
+    Path("se-observation.json").write_text(json.dumps(out,allow_nan=False));print("SWEDEN_SOURCE_CHECK",json.dumps(out),flush=True)
