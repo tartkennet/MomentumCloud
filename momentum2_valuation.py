@@ -128,6 +128,8 @@ def close_report(state, prior, cache, now):
     day = market.cal["expected_close"]
     report = copy.deepcopy(prior)
     report.update(market_calendar=market.cal, expected_price_as_of=day)
+    if report.get("provisional_close",{}).get("price_as_of")!=day:
+        report.pop("provisional_close",None)
     if not any(a["holdings"] for a in state["accounts"].values()):
         return report
     before = next((d for d in reversed(market.cal["sessions"]) if d < day), None)
@@ -136,6 +138,8 @@ def close_report(state, prior, cache, now):
         if now < close_available(day):
             report["valuation_update"] = dict(prior.get("valuation_update", {}),
                 status="CLOSE_PENDING", target_close=day, close_error=None)
+            from momentum2_provisional import provisional_close
+            report["provisional_close"]=provisional_close(market,state,cache,now)
             return report
         fx = fx_rates(cache, now)
         if before:
@@ -159,6 +163,7 @@ def close_report(state, prior, cache, now):
         refresh(report, candidate, market, fx, prior)
         if report.get("valuation_update", {}).get("verified_close")==day:
             state["accounts"] = candidate["accounts"]
+            report.pop("provisional_close",None)
     except DataBlocked as error:
         report["valuation_update"] = dict(prior.get("valuation_update", {}),
             status="CLOSE_PENDING", target_close=day, close_error=str(error))
