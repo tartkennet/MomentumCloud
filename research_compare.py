@@ -64,7 +64,7 @@ def us(root):
                 added=client.pages("/stocks/v1/"+kind,{daykey+".gte":first,daykey+".lt":data["start"],"limit":5000,"sort":daykey+".asc"})
                 data=dict(data,start=first,rows=added+data["rows"])
             except Exception as e:
-                coverage[kind+"_backfill"]=type(e).__name__
+                coverage[kind+"_backfill"]=type(e).__name__ + (":"+str(e) if type(e).__name__ in ("DataBlocked","ModuleNotFoundError") else "")
         coverage[kind]=[data.get("start"),data.get("through")]
         for e in data.get("rows",[]):
             t,d=e.get("ticker"),e.get(daykey)
@@ -237,9 +237,13 @@ def main(root, output):
         if not eligible:raise ValueError("NO_CONTIGUOUS_WARMUP")
         begin=max(["2021-12-01"]+[str(d[0][252]) for d in eligible.values()])
         end=min(str(d[0][-1]) for d in eligible.values())
+        out["common_interval"]=len(eligible)==2
         for m,d in eligible.items():
             try: out[m]=replay(d,rates,m,begin,end)
             except Exception as e:out[m+"_replay_error"]=type(e).__name__+":"+str(e)[:140] if isinstance(e,ValueError) else type(e).__name__
+        if "SE" in eligible and begin>"2021-12-01":
+            try: out["SE_full_window"]=replay(eligible["SE"],rates,"SE","2021-12-01",str(eligible["SE"][0][-1]))
+            except Exception as e: out["SE_full_window_error"]=type(e).__name__
     except Exception as e:out["replay_error"]=type(e).__name__
     pathlib.Path(output).write_text(json.dumps(out,indent=2,allow_nan=False,default=json_default))
     print("RESEARCH_AGGREGATE",json.dumps(out,allow_nan=False,default=json_default),flush=True)
