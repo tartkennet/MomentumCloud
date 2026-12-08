@@ -32,17 +32,21 @@ def check():
             if result["status"]=="VERIFIED_DATED_REFERENCE_SNAPSHOT":
                 ref=json.load(gzip.open(Path(t)/(str(sat)+".json.gz"),"rt"))
                 base={(r["isin"],r["mic"]):r for r in ref["records"]}
-                current=sat;deltas=[]
+                current=sat;deltas=[];complete=True
                 for dt in range(1,(today-sat).days+1):
                     delta_date=sat+timedelta(days=dt)
                     delta=delta_day(str(delta_date),base);deltas.append(delta)
-                    if delta["status"]!="VERIFIED_DATED_DELTA":break
-                    current=delta_date
+                    if delta["status"]=="VERIFIED_DATED_DELTA":
+                        current=delta_date
+                    elif delta_date.weekday()>=5 and delta.get("parts")==0:
+                        delta["status"]="NO_WEEKEND_DELTA_PUBLISHED"
+                    else:
+                        complete=False
                 out["sources"]["ESMA"]["delta_results"]=deltas
                 rows=[r for r in base.values() if r["currency"]=="SEK" and r["isin"] and (not r.get("termination") or r["termination"][:10]>day)]
                 Path(os.environ.get("RUNNER_TEMP","/tmp"),"se-current-reference.json").write_text(json.dumps(rows))
                 total=len({r["isin"] for r in rows})
-                out["screening"].update(total=total,unresolved_inputs=total,universe_as_of=str(current),reference_complete_through_current_day=current==today)
+                out["screening"].update(total=total,unresolved_inputs=total,universe_as_of=str(current),reference_complete_through_current_day=complete and current==today)
         except Exception as e:out["sources"]["ESMA"]={"status":type(e).__name__}
     try:
         r=requests.get(URL,timeout=35); r.raise_for_status(); p=Links();p.feed(r.text)
