@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 import requests
 API='https://registers.esma.europa.eu/solr/esma_registers_firds_files/select'
 DAYS=['2021-12-04','2022-01-08','2023-01-07','2024-01-06','2025-01-04','2026-01-03','2026-12-05']
-VENUES={'XSTO','FNSE'}
+VENUES={'XSTO','FNSE','SSME'}
 MAX_BYTES=128*1024*1024
 
 def name(e):return e.tag.rsplit('}',1)[-1]
