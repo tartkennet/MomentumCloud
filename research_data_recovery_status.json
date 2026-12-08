@@ -1,0 +1,151 @@
+{
+  "as_of": "2026-12-08",
+  "status": "DATA_BLOCKED",
+  "purpose": "Exact five-year A/B/C research on SE vs US, Avanza fees; no production writes or broker orders",
+  "benchmark": {
+    "run": 48132786623,
+    "artifact": 16199547739,
+    "from": "2020-12-01",
+    "to": "2026-11-30",
+    "verified": {
+      "OMXSGI": 1508,
+      "NASDAQ100TR": 1506,
+      "SP500TR": 1506
+    },
+    "missing_sessions": 0
+  },
+  "swedish_reference": {
+    "run": 48133160529,
+    "artifact": 16200147729,
+    "snapshots": [
+      {
+        "date": "2021-12-04",
+        "records": 818,
+        "by_mic": {
+          "XSTO": 398,
+          "SSME": 420,
+          "FNSE": 0
+        }
+      },
+      {
+        "date": "2022-01-08",
+        "records": 828,
+        "by_mic": {
+          "XSTO": 397,
+          "SSME": 431,
+          "FNSE": 0
+        }
+      },
+      {
+        "date": "2023-01-07",
+        "records": 846,
+        "by_mic": {
+          "XSTO": 398,
+          "SSME": 448,
+          "FNSE": 0
+        }
+      },
+      {
+        "date": "2024-01-06",
+        "records": 820,
+        "by_mic": {
+          "XSTO": 397,
+          "SSME": 423,
+          "FNSE": 0
+        }
+      },
+      {
+        "date": "2025-01-04",
+        "records": 790,
+        "by_mic": {
+          "XSTO": 401,
+          "SSME": 389,
+          "FNSE": 0
+        }
+      },
+      {
+        "date": "2026-01-03",
+        "records": 748,
+        "by_mic": {
+          "XSTO": 398,
+          "SSME": 350,
+          "FNSE": 0
+        }
+      },
+      {
+        "date": "2026-12-05",
+        "records": 732,
+        "by_mic": {
+          "XSTO": 405,
+          "SSME": 327,
+          "FNSE": 0
+        }
+      }
+    ],
+    "scope": "Dated snapshots, not daily universe"
+  },
+  "nasdaq_monthly": {
+    "run": 48132071317,
+    "verified_files": 27,
+    "main_market": 17,
+    "first_north": 10,
+    "scope": "Sparse dates, do not forward-use unannounced reports"
+  },
+  "sec": {
+    "run": 48133532893,
+    "artifacts": [
+      {
+        "id": 16200454063,
+        "name": "research-sec-pit"
+      }
+    ],
+    "quarter": "2021q4",
+    "source": "https://www.sec.gov/files/dera/data/financial-statement-data-sets/2021q4.zip",
+    "as_of": "2022-01-03",
+    "status": "VERIFIED_FILING_DATE_METADATA_PARTIAL",
+    "sha256": "30d21449c0488e71dfb88ba8f85644a0e72194864e95111b3c1c120b3514c594",
+    "submission_records": 7555,
+    "unique_sic_issuers": 6611,
+    "share_fact_records": 25309,
+    "unique_share_issuers": 5573,
+    "share_tags": {
+      "CommonStockSharesOutstanding": 25307,
+      "EntityCommonStockSharesOutstanding": 2
+    },
+    "limitations": [
+      "Quarter only; need other quarters and issuer share-class reconciliation",
+      "Raw fundamental facts not daily market caps; no future filings used"
+    ]
+  },
+  "us_data": {
+    "run": 48131750778,
+    "raw_days": 988,
+    "first_raw": "2022-12-29",
+    "last_raw": "2026-12-07",
+    "additional_reference_day": "2024-01-03",
+    "additional_reference_records": 5336,
+    "reference_days": 47,
+    "old_raw_request": "HTTP_403",
+    "profiles_days": 7
+  },
+  "swedish_price_diagnostic": {
+    "run": 48122386513,
+    "current_symbols_downloaded": 822,
+    "first": "2020-12-01",
+    "last": "2026-11-30",
+    "limitation": "Not historical universe; explicitly excludes unavailable delisted stocks; not exact replay"
+  },
+  "remaining": [
+    "US raw daily depth 2020/2021 through 2022 and true OHLCV incl. delistings",
+    "SE delisted raw prices, full dated listings, daily caps, dated sector classification and actions with payment dates",
+    "PIT issuer/share class reconciliation and sector mapping for US and SE",
+    "Real verified panel replay; no result until validation"
+  ],
+  "next_recovery": [
+    "Reuse saved encrypted benchmark and reference artifacts while retained",
+    "Expand SEC filing metadata by quarters and map SIC with production classification, never use current classifications retroactively",
+    "Match ESMA ISIN and Nasdaq monthly rows to historical quotes, include instruments no longer trading",
+    "Investigate no-cost legitimate sources for missing daily raw and delisted data; never relabel adjusted quotes or use guessed fills",
+    "Keep data blocked if required input remains unavailable"
+  ]
+}
