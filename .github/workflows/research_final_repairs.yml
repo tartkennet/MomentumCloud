@@ -1,0 +1,22 @@
+name: Preserve enriched PIT estimates and repair missing ESMA month
+on:
+  workflow_dispatch:
+  push:
+    branches: [research-momentum-se-us-20261208]
+    paths: ['research_final_repairs.py','.github/workflows/research_final_repairs.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install requests
+      - run: python research_final_repairs.py
