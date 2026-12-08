@@ -1,0 +1,36 @@
+name: US annual dividend recovery checkpoints
+on:
+  workflow_dispatch:
+  push:
+    branches: [research-momentum-se-us-20261208]
+    paths: ['research_us_dividend_chunks.py','.github/workflows/research_us_dividend_chunks.yml']
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        year: [2020,2021,2022,2023,2024,2025,2026]
+    env:
+      POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python research_us_dividend_chunks.py ${{ matrix.year }}
+      - run: python cache_momentum_inputs.py seal --cache-dir "$RUNNER_TEMP/us-dividends" --sealed us-dividends.sealed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-us-dividends-${{ matrix.year }}
+          path: |
+            us-dividends.sealed
+            research-us-dividend-aggregate.json
+          retention-days: 7
