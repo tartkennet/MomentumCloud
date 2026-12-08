@@ -320,7 +320,8 @@
     "above_fallback_margin": 90892,
     "vendor_cap_needed": 63857,
     "no_fresh_prior_share_fact": 49296,
-    "ambiguous": 10954
+    "ambiguous": 10954,
+    "archived_run": 48159574723
   },
   "sweden_production": {
     "run": 48158834817,
@@ -361,7 +362,14 @@
     "verified": 71,
     "missing_publication": "2025-01-25",
     "scope": "dated monthly snapshots, not daily history",
-    "durable": true
+    "durable": true,
+    "repaired": {
+      "run": 48159574723,
+      "publication_date": "2025-01-18",
+      "records": 782
+    },
+    "covered_months": 72,
+    "note": "All 72 target months now have an independently dated snapshot; January 2025 uses January 18, not Jan 25. No daily PIT coverage implied."
   },
   "durable_recovery": {
     "initial_archive_run": 48157004621,
