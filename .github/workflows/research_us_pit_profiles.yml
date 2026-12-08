@@ -55,6 +55,28 @@ jobs:
         run: |
           python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/sec-history-bulk" --sealed "$RUNNER_TEMP/sec-archive/sec-history-bulk.sealed"
           python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/recovered" --sealed "$RUNNER_TEMP/ref-archive/recovered-reference.sealed"
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-us-actions
+          run-id: 48154134869
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/actions-archive
+      - name: Restore extended split archive into isolated research cache
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: |
+          python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/us-actions" --sealed "$RUNNER_TEMP/actions-archive/us-actions.sealed"
+          python - <<'PY'
+          import json, os, shutil
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])
+          src=root/'us-actions/splits.json'
+          data=json.loads(src.read_text())
+          assert data['start']=='2020-06-01' and data['through']=='2026-12-07' and len(data['rows'])==8270
+          dest=root/'research/cache/momentum2-actions/splits.json'
+          dest.parent.mkdir(parents=True,exist_ok=True)
+          shutil.copyfile(src,dest)
+          PY
       - run: python research_us_pit_profiles.py
       - name: Seal research profiles
         env:
