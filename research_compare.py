@@ -1,7 +1,7 @@
 """ISOLATED research: price-only A/B/C diagnostic, not certified MomentumCloud replay.
 Never writes production journals, never transmits raw inputs, never submits orders.
 """
-import argparse, gzip, json, pathlib, math, warnings, logging
+import argparse, gzip, json, pathlib, math, warnings, logging, re
 import numpy as np
 import pandas as pd
 import requests
@@ -42,12 +42,17 @@ def us(root):
     columns=pd.Index(tickers)
     matrices=[np.full((len(idx),len(columns)),np.nan,dtype=np.float32) for _ in range(6)]
     col={t:i for i,t in enumerate(tickers)}
+    usable_counts=[]; ohlc_counts=[]
     for i,p in enumerate(files):
+        n_usable=0; n_ohlc=0
         for t,b in read(p)["bars"].items():
             j=col.get(t)
-            if j is None or len(b)<5:continue
-            for k in range(5):
+            if j is None or len(b)<3:continue
+            for k in range(min(5,len(b))):
                 if b[k] is not None: matrices[k][i,j]=b[k]
+            if all(b[k] is not None for k in range(3)):n_usable+=1
+            if len(b)>=5 and all(b[k] is not None for k in range(5)):n_ohlc+=1
+        usable_counts.append(n_usable);ohlc_counts.append(n_ohlc)
     # RAW prices normalized for split events only; dividend handling uses observed cash on ex date.
     split=np.ones_like(matrices[0]); div=np.zeros_like(split)
     first,last=idx[0],idx[-1]
@@ -56,6 +61,24 @@ def us(root):
         f=root/"momentum2-actions"/(kind+".json")
         if not f.exists(): raise ValueError("US_CORPORATE_ACTION_CACHE_MISSING")
         data=read(f)
+        # Reuse older, explicitly date-bounded Core events before requesting anything.
+        prior=[]
+        for old_file in root.glob(kind+"-*-v1.json.gz"):
+            match=re.fullmatch(kind+r"-(\d{4}-\d{2}-\d{2})-(\d{4}-\d{2}-\d{2})-v1\.json\.gz",old_file.name)
+            if match:
+                prior.append((match[1],match[2],old_file))
+        reused=0
+        while data.get("start") and data["start"]>first:
+            before=(pd.Timestamp(data["start"])-pd.Timedelta(days=1)).date().isoformat()
+            candidates=sorted((a,b,p) for a,b,p in prior if a<data["start"] and b>=before)
+            if not candidates:break
+            a,b,p=candidates[0]
+            rows=read(p)
+            if not isinstance(rows,list) or any(not isinstance(e,dict) or not a<=str(e.get(daykey,""))<=b for e in rows):
+                prior.remove((a,b,p));continue
+            data=dict(data,start=a,rows=[e for e in rows if e[daykey]<data["start"]]+data["rows"])
+            reused+=1
+        coverage[kind+"_archived_blocks"]=reused
         # Attempt entitled older events only; preserve original cache and never bypass a denial.
         if data.get("start") and data["start"]>first:
             try:
@@ -83,7 +106,7 @@ def us(root):
     days=pd.Index(sorted(x for x in expected if lo<=x<=hi))
     def align(m,fill=np.nan):
         return pd.DataFrame(m[good],index=idx[good]).reindex(days,fill_value=fill).to_numpy()
-    return days,columns,[align(m) for m in matrices[:5]],align(split,1),align(div,0),dict(raw_sessions=len(files),raw_first=first,raw_last=last,missing_raw_sessions=len(expected-set(idx)),reference_date=ref.get("date"),reference_count=len(tickers),dated_universe_files=len(refs),action_coverage=coverage)
+    return days,columns,[align(m) for m in matrices[:5]],align(split,1),align(div,0),dict(raw_sessions=len(files),raw_first=first,raw_last=last,missing_raw_sessions=len(expected-set(idx)),reference_date=ref.get("date"),reference_count=len(tickers),dated_universe_files=len(refs),usable_price_sessions=sum(n>0 for n in usable_counts),sessions_with_full_ohlc=sum(n>0 for n in ohlc_counts),usable_price_rows=sum(usable_counts),full_ohlc_rows=sum(ohlc_counts),action_coverage=coverage)
 
 def se():
     import yfinance as yf
@@ -156,6 +179,9 @@ def replay(data, rates, market, begin, end, policy='BASELINE', fee_scale=1.):
     for i in range(13,len(idx)):
         factor=np.cumprod(splits[i-13:i+1][::-1],axis=0)[::-1]/splits[i-13:i+1]
         atr[i]=np.mean(tr[i-13:i+1]/factor,axis=0)
+    # Production fallback when 14 valid high/low ranges are not available.
+    fallback=pd.DataFrame(gross-1).rolling(21,min_periods=21).std(ddof=1).to_numpy()*c
+    exit_unit=np.where(np.isfinite(atr)&(atr>0),atr,fallback)
     def fee(n,i):
         return fee_scale*(max((1. if market=="SE" else ex[i]),n*.0025)+n*(.0015+(0 if market=="SE" else .0025)))
     # No historical market cap or sector classifier in this diagnostic. No market regime.
@@ -193,7 +219,7 @@ def replay(data, rates, market, begin, end, policy='BASELINE', fee_scale=1.):
             for j in q:
                 if np.isfinite(c[i,j]) and c[i,j]>0:
                     last[j]=c[i,j]*ex[i];peaks[j]=max(peaks[j],c[i,j])
-                    if policy!="MONTHLY_NO_STOP" and np.isfinite(atr[i,j]) and c[i,j]<peaks[j]-RULES["atr_multiple"]*atr[i,j]:
+                    if policy!="MONTHLY_NO_STOP" and np.isfinite(exit_unit[i,j]) and c[i,j]<peaks[j]-RULES["atr_multiple"]*exit_unit[i,j]:
                         forced.add(j);cool[j]=i+RULES["cooldown_sessions"]
                 else:missing+=1 # stale mark only; report count, do not claim exact performance
             nav=cash+sum(q[j]*last[j] for j in q);curve.append(nav);cash_weights.append(cash/nav if nav>0 else 0.)
@@ -222,7 +248,7 @@ def replay(data, rates, market, begin, end, policy='BASELINE', fee_scale=1.):
 
 def main(root, output):
     out=dict(status="PRELIMINARY_MOMENTUM_DIAGNOSTIC_NOT_CERTIFIED",live_approved=False,broker_orders_enabled=False,
-             limitations=["Current-universe survivorship and listing bias in both markets","Historical market cap, sector caps, issuer deduplication and regime filters omitted","Approximate next-open fills, dividend credited ex-date, retained holdings not resized; no daily spare-cash churn","Missing held quotes carry last known mark; missing counts disclosed; no delisting loss model","No true total-return benchmark or certified production strategy result"])
+             limitations=["Current-universe survivorship and listing bias in both markets","Historical market cap, sector caps, issuer deduplication and regime filters omitted","Approximate next-open fills, dividend credited ex-date, retained holdings not resized; no daily spare-cash churn","Missing held quotes carry last known mark; missing counts disclosed; no delisting loss model; legacy OHLC gaps use production volatility fallback","No true total-return benchmark or certified production strategy result"])
     sources={}
     for market,loader in [("US",lambda:us(root)),("SE",se)]:
         try:
