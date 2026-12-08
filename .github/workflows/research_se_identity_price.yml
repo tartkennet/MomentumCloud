@@ -1,0 +1,53 @@
+name: Recover Swedish instrument identity and historical price anchors
+on:
+  workflow_dispatch:
+  push:
+    branches: [research-momentum-se-us-20261208]
+    paths: ['research_se_identity_price.py', '.github/workflows/research_se_identity_price.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-esma-snapshots
+          run-id: 48133160529
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/esma-archive
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-nasdaq-monthly
+          run-id: 48132071317
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/nasdaq-archive
+      - name: Restore encrypted research-only input artifacts
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: |
+          python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/esma" --sealed "$RUNNER_TEMP/esma-archive/esma-snapshots.sealed"
+          python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/nasdaq" --sealed "$RUNNER_TEMP/nasdaq-archive/nasdaq-monthly.sealed"
+      - run: python -m pip install pandas requests openpyxl xlrd yfinance exchange-calendars
+      - run: python research_se_identity_price.py
+      - name: Store protected recovered inputs
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: python cache_momentum_inputs.py seal --cache-dir "$RUNNER_TEMP/se-identity" --sealed se-identity.sealed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-se-identity
+          path: |
+            research-se-identity-aggregate.json
+            se-identity.sealed
+          retention-days: 7
