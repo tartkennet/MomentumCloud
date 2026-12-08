@@ -5,7 +5,7 @@ from momentum2_data import Massive,DataBlocked
 from momentum_core_data import atomic_json
 ROOT=Path(os.environ['RUNNER_TEMP'])/'us-actions';ROOT.mkdir(exist_ok=True)
 client=Massive(); start='2020-06-01'; through='2026-12-07';results={}
-for kind,column in [('splits','execution_date'),('dividends','ex_dividend_date')]:
+for kind,column in [('splits','execution_date')]:
     try:
         rows=client.pages('/stocks/v1/'+kind,{column+'.gte':start,column+'.lte':through,'limit':5000,'sort':column+'.asc'})
         rows=list({r.get('id') or json.dumps(r,sort_keys=True):r for r in rows}.values())
