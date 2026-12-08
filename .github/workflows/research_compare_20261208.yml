@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [research-momentum-se-us-20261208]
-    paths: ['research_compare.py', '.github/workflows/research_compare_20261208.yml']
+    paths: ['research_compare.py']
 permissions:
-  contents: read
+  contents: write # GitHub draft release assets require write-level visibility; no mutation commands are issued.
   actions: read
 jobs:
   research:
@@ -15,6 +15,8 @@ jobs:
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -26,6 +28,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/research"
           git fetch --no-tags origin refs/heads/momentum2-observed-snapshots
           git show FETCH_HEAD:momentum2-current-manifest.json > "$RUNNER_TEMP/research/manifest.json"
