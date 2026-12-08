@@ -443,5 +443,30 @@
     "dated_event_text_rows": 2408,
     "archive_sha256": "d7d49c1dab1992cbabe0bc12ddef89723c26aaae4efc07328ebc1b92a1e9b82b",
     "status": "EVIDENCE_NOT_FULL_ACTION_PANEL"
+  },
+  "swedish_action_reconciliation": {
+    "run": 48180534894,
+    "plain_split_rows": 118,
+    "exact_ratio_date_match": 26,
+    "distinct_isins": 25,
+    "special_actions_review": 253,
+    "source_hash": "47b3afe1c05db617d22037cf38da517657c87ac8a62f369ec98099ab4f678088",
+    "status": "PARTIAL_INDEPENDENT_ACTION_EVIDENCE"
+  },
+  "sweden_production_latest": {
+    "run": 48179831920,
+    "commit": "88c882397e5d97c753ea0aad109eefb96a24e370",
+    "version": "momentumcloud-2.0-se-20261208",
+    "verified_reference_sek_stocks": 693,
+    "provisional_same_day_quotes": 642,
+    "dated_identity_anchor_matched": 397,
+    "provisional_momentum_records": 396,
+    "provisional_eligible_estimates": 106,
+    "positive_three_month_provisional": 82,
+    "production_metrics_used": true,
+    "verified_paper_trades": 0,
+    "status": "DATA_BLOCKED",
+    "source_as_of": "2026-12-08",
+    "published_verified": true
   }
 }
