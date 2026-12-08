@@ -77,6 +77,13 @@ jobs:
           dest.parent.mkdir(parents=True,exist_ok=True)
           shutil.copyfile(src,dest)
           PY
+      - name: Restore SEC companyfacts as-filed records from durable encrypted source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: |
+          gh release download momentum2-paper-inputs-v1 --repo "$GITHUB_REPOSITORY" --pattern research_sec_companyfacts_48158211030.sealed --output "$RUNNER_TEMP/sec-companyfacts.sealed"
+          python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/sec-companyfacts" --sealed "$RUNNER_TEMP/sec-companyfacts.sealed"
       - run: python research_us_pit_profiles.py
       - name: Seal research profiles
         env:

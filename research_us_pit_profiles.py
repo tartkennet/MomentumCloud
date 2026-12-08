@@ -24,6 +24,21 @@ for p in sorted((root/'sec-history-bulk').glob('*.json.gz')):
         r['known']=max(digits(r['filed']),digits(r['accepted']))
         if len(r['known'])==8 and r['qtrs']=='0' and len(digits(r['period_end']))==8:facts[cik(r['cik'])].append(r)
     del data
+# Independent SEC companyfacts data only becomes eligible after its actual filing date.
+extra=root/'sec-companyfacts'/'shares.jsonl.gz'
+if extra.exists():
+    acceptance={x['adsh']:x for rows in subs.values() for x in rows if x.get('adsh')}
+    count=0
+    with gzip.open(extra,'rt') as stream:
+        for line in stream:
+            x=json.loads(line)
+            filing=acceptance.get(x['adsh'],{})
+            x['accepted']=filing.get('accepted') or x['filed']
+            x['known']=max(digits(x['filed']),digits(x['accepted']))
+            x['qtrs']='0'
+            if len(x['known'])==8 and len(digits(x['period_end']))==8:
+                facts[cik(x['cik'])].append(x);count+=1
+    print('SEC_COMPANYFACTS_FACTS_ADDED',count,flush=True)
 refs={p.name[:10]:p for folder in (cache/'universe-v1',root/'recovered/universe-v1') for p in folder.glob('*.json.gz')}
 split_path=cache/'momentum2-actions/splits.json'
 splits=read(split_path) if split_path.exists() else {}
