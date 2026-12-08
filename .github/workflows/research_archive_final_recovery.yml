@@ -1,0 +1,21 @@
+name: Preserve completed historical dividend and reference recovery
+on:
+  workflow_dispatch:
+  push:
+    branches: [research-momentum-se-us-20261208]
+    paths: ['research_archive_final_recovery.py','.github/workflows/research_archive_final_recovery.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python research_archive_final_recovery.py
