@@ -14,6 +14,9 @@ def unpack(asset,name):
 
 def main():
  tax=unpack('research_se_tax_actions_48179584481.sealed','tax-input');quotes=unpack('research_durable_48138557134_research-se-full-quote.sealed','quote-input')
+ nested=list(quotes.rglob('se-full-quote.sealed'))
+ if len(nested)!=1:raise ValueError('NESTED_QUOTE_ARCHIVE_NOT_UNIQUE')
+ inner=ROOT/'quote-inner';inner.mkdir(exist_ok=True);transfer('unseal',inner,nested[0]);quotes=inner
  m=json.loads(next(tax.rglob('manifest.json')).read_text());qmanifest=json.loads(next(quotes.rglob('quote_manifest.json')).read_text());qdir=next(quotes.rglob('quote_manifest.json')).parent/'quotes'
  by_isin=defaultdict(list)
  for r in qmanifest:
