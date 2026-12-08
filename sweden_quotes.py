@@ -89,37 +89,57 @@ def main():
                 if checks and (all(checks) or all(restored)):
                     counts["dated_identity_anchor_matched"]+=1
                     if not all(checks):counts["split_reconstruction_anchor_matched"]+=1
-                    # A diagnostic ranking only: total-return adjusted closes from
-                    # the same provider do NOT certify caps, daily raw or action/fees.
-                    tr=f["Adj Close"].dropna() if "Adj Close" in f else pd.Series(dtype=float)
-                    if len(tr)>=64 and tr.index[-1].strftime("%Y-%m-%d")==day and (tr>0).all():
-                        row={"ticker":symbol,"price":float(f.iloc[-1]["Close"]),"currency":"SEK","price_as_of":day}
-                        for n in (21,63,126,252):row["r"+str(n)]=float(tr.iloc[-1]/tr.iloc[-1-n]-1) if len(tr)>n else None
-                        for n in (126,252):row["r"+str(n)+"_skip21"]=float(tr.iloc[-22]/tr.iloc[-1-n]-1) if len(tr)>n else None
-                        provisional.append(row)
-                        fx=obs.get("sources",{}).get("ECB_USDSEK",{})
-                        if fx.get("status")!="DATED_REFERENCE_RATE" or fx.get("as_of")!=day:
-                            eligibility_reasons["FX_DATE_UNVERIFIED"]+=1
-                        elif row["price"]<strategy.RULES["min_price"]*fx["rate"]:
-                            eligibility_reasons["PRICE_BELOW_EQUIVALENT"]+=1
-                        elif len(f)<20 or (ratio.iloc[-20:]!=1).any():
-                            eligibility_reasons["ADV_SPLIT_OR_HISTORY_UNRESOLVED"]+=1
+                    # Reconstruct the source's native share basis and apply the production
+                    # metrics (including actual ATR, drawdown and total-return windows), not
+                    # an alternative adjusted-close formula. This is still diagnostic: price
+                    # vendor, dividend completeness and historical volume are unverified.
+                    consecutive=days[days.index(last)-len(f)+1:days.index(last)+1] if len(f)<=len(days) else []
+                    if list(f.index.strftime("%Y-%m-%d"))!=consecutive:
+                        eligibility_reasons["SOURCE_HISTORY_GAP"]+=1;continue
+                    bars=[];splits=[];dividends=[]
+                    for d,b in f.iterrows():
+                        dt=d.strftime("%Y-%m-%d");mult=float(factor.loc[d]);split=float(ratio.loc[d]);vol=float(b["Volume"])/mult
+                        bars.append(dict(date=dt,open=float(b["Open"])*mult,close=float(b["Close"])*mult,high=float(b["High"])*mult,low=float(b["Low"])*mult,volume=vol))
+                        if split!=1:splits.append(dict(execution_date=dt,split_to=split,split_from=1.))
+                        div=float(b.get("Dividends",0.) or 0.)
+                        if math.isfinite(div) and div>0:dividends.append(dict(ex_dividend_date=dt,cash_amount=div*mult,currency="USD")) # internal native-unit alias; no FX for SEK
+                    try:
+                        levels=obs.get("benchmark_levels",{});benchmark=[float(levels[d]) for d in days if d in levels]
+                        metrics=strategy.metrics(bars[-280:],splits,dividends,day,benchmark[-280:] if day in levels else None)
+                        row=dict(metrics,ticker=symbol,currency="SEK",price_as_of=day)
+                    except (ValueError,TypeError,ZeroDivisionError):
+                        eligibility_reasons["SOURCE_METRICS_UNAVAILABLE"]+=1;continue
+                    provisional.append(row)
+                    fx=obs.get("sources",{}).get("ECB_USDSEK",{})
+                    if fx.get("status")!="DATED_REFERENCE_RATE" or fx.get("as_of")!=day:
+                        eligibility_reasons["FX_DATE_UNVERIFIED"]+=1
+                    elif row["price"]<strategy.RULES["min_price"]*fx["rate"]:
+                        eligibility_reasons["PRICE_BELOW_EQUIVALENT"]+=1
+                    elif len(f)<20 or (ratio.iloc[-20:]!=1).any():
+                        eligibility_reasons["ADV_SPLIT_OR_HISTORY_UNRESOLVED"]+=1
+                    else:
+                        adv=row["adv20"]
+                        if not math.isfinite(adv):eligibility_reasons["ADV_UNKNOWN"]+=1
+                        elif adv<strategy.RULES["min_adv20"]*fx["rate"]:eligibility_reasons["ADV_BELOW_EQUIVALENT"]+=1
                         else:
-                            adv=float((f["Close"]*f["Volume"]).iloc[-20:].mean())
-                            if not math.isfinite(adv):eligibility_reasons["ADV_UNKNOWN"]+=1
-                            elif adv<strategy.RULES["min_adv20"]*fx["rate"]:eligibility_reasons["ADV_BELOW_EQUIVALENT"]+=1
+                            # Dated reported listed shares and sector only; not a current
+                            # authoritative cap or a full issuer-wide share-count estimate.
+                            known=[a for a in identity["pairs"] if a.get("shares_listed") and a["shares_listed"]>0 and a.get("sector") not in (None,"nan","Unclassified")]
+                            if not known:eligibility_reasons["CAP_OR_SECTOR_UNRESOLVED"]+=1
                             else:
-                                # Dated reported listed shares and sector only; not a current
-                                # authoritative cap or a full issuer-wide share-count estimate.
-                                known=[a for a in identity["pairs"] if a.get("shares_listed") and a["shares_listed"]>0 and a.get("sector") not in (None,"nan","Unclassified")]
-                                if not known:eligibility_reasons["CAP_OR_SECTOR_UNRESOLVED"]+=1
+                                profile=max(known,key=lambda a:a["month"])
+                                # Dated reported listing shares; restore effective splits since
+                                # that report, but don't equate listing cap with issuer cap.
+                                anchor_day=month_last.get(profile["month"])
+                                if anchor_day is None or pd.Timestamp(anchor_day) not in f.index:
+                                    eligibility_reasons["PROFILE_ANCHOR_DATE_NOT_IN_HISTORY"]+=1;continue
+                                if (pd.Timestamp(day)-pd.Timestamp(anchor_day)).days>120:
+                                    eligibility_reasons["PROFILE_DATED_MORE_THAN_120_DAYS"]+=1;continue
+                                cap=float(profile["shares_listed"])*float(factor.loc[pd.Timestamp(anchor_day)])*row["price"]
+                                if cap<strategy.RULES["min_market_cap"]*fx["rate"]:eligibility_reasons["ESTIMATED_CAP_BELOW_EQUIVALENT"]+=1
                                 else:
-                                    profile=max(known,key=lambda a:a["month"])
-                                    cap=float(profile["shares_listed"])*row["price"]
-                                    if cap<strategy.RULES["min_market_cap"]*fx["rate"]:eligibility_reasons["ESTIMATED_CAP_BELOW_EQUIVALENT"]+=1
-                                    else:
-                                        estimated.append(dict(row,sector=profile["sector"],cik=identity["issuer"],adv20=adv,estimated_market_cap=cap,profile_month=profile["month"]))
-                                        eligibility_reasons["PROVISIONALLY_ELIGIBLE"]+=1
+                                    estimated.append(dict(row,sector=profile["sector"],cik=identity["issuer"],adv20=adv,estimated_market_cap=cap,profile_month=profile["month"]))
+                                    eligibility_reasons["PROVISIONALLY_ELIGIBLE"]+=1
                 else:counts["identity_or_split_unresolved"]+=1
             except Exception:counts["unavailable"]+=1
         print("SWEDEN_QUOTES_PROGRESS",min(i+35,len(by_symbol)),len(by_symbol),dict(counts),flush=True)
@@ -137,8 +157,10 @@ def main():
     approx=list(unique.values())
     obs["screening"]["provisional_filter_reasons"]=dict(eligibility_reasons)
     obs["screening"]["provisional_eligible_estimates"]=len(approx)
-    obs["provisional_rankings"]={m:[{k:r.get(k) for k in ("ticker","price","price_as_of","rank","score","r63","estimated_market_cap","adv20","profile_month")} for r in strategy.rank(approx if approx else provisional,m)[:10]] for m in strategy.WEIGHTS}
-    obs["provisional_rankings_note"]="Partial diagnostic only; prices, ADV, sector and dated share-cap estimates are not complete verified eligibility. No buy signals."
+    obs["provisional_rankings"]={m:[{k:r.get(k) for k in ("ticker","price","price_as_of","rank","score","r63","estimated_market_cap","adv20","profile_month","atr14","exit_distance","exit_method","normalized_weights")} for r in strategy.rank(approx,m)[:10]] for m in strategy.WEIGHTS}
+    obs["provisional_rankings_note"]="Production metrics and ranking weights applied to an incomplete, source-reconstructed subset. Listing cap estimates, raw price, dividend completeness and liquidity are not certified; no executable signals. No fallback ranking of unqualified stocks."
+    obs["screening"]["production_metrics_used"]=True
+    obs["screening"]["positive_three_month_provisional"]=sum(r["r63"]>0 for r in approx)
     Path("se-observation.json").write_text(json.dumps(obs))
 if __name__=="__main__":
     try:main()

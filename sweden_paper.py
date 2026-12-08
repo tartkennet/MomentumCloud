@@ -116,7 +116,12 @@ def main():
                     r.update(accepted,version=VERSION,market="SE",currency="SEK",generated_at=now.isoformat(),mode="PAPER_ONLY",
                              journal_evidence=r["journal_evidence"],historical_backtest=r["historical_backtest"])
                     r["sources"]=observation.get("sources",{})
-                    r["benchmark"]={"name":"OMX Stockholm GI","status":"VERIFIED_SOURCE"}
+                    # Preserve the independently dated, start-anchored index report above.
+                elif prior_report and prior_report.get("price_as_of")==observation.get("expected_price_as_of") and prior_report.get("ranking_verification",{}).get("verified"):
+                    # Idempotent same-session retries must not falsely invalidate a previously
+                    # accepted result or duplicate paper trades. Retain the successful journal.
+                    r=copy.deepcopy(prior_report)
+                    r["checked_at"]=now.isoformat()
             except (ValueError,RuntimeError) as e:
                 r["errors"].append(str(e))
         if "engine" in state and r["status"]=="DATA_BLOCKED" and prior_report:

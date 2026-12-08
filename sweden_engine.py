@@ -132,7 +132,10 @@ def advance(previous,panel,now,start,exchange):
         exec(loop,ns)
         state["runs"].append(dict(price_as_of=day,at=now.isoformat()))
         audit=ledger_audit(state)
+        # Fail if the persisted account fingerprint or cohort was silently replaced.
+        require(state.get("start_date")==start,"SE_COHORT_START_MISMATCH")
         response=live.report_for(copy.deepcopy(state),coverage,rankings,exclusions,market,fx,now,audit)
+        response["source_capabilities"]={"historical_daily":"VERIFIED_PANEL","execution":"VERIFIED_NEXT_REGULAR_SESSION_OPEN_PROXY","intraday":"NOT_REQUIRED_CLOSE_ONLY"}
         # Expose local units rather than legacy internal USD variable names.
         for a in response["accounts"].values():
             for p in a["positions"]:p["price_sek"]=p.pop("price_usd")

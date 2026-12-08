@@ -25,6 +25,8 @@ function title(parent,txt){let e=document.createElement('h2');e.textContent=txt;
     p(el('coverage'),'Totalt: '+number(s.total)+' · Analyserat: '+number(s.analyzed)+' · Verifierat kvalificerat: '+number(s.qualified)+' · Olöst: '+number(s.unresolved_inputs));
     p(el('coverage'),'Referensdatum: '+(s.universe_as_of||'saknas'));
     p(el('coverage'),'Preliminära dagskurser: '+number(s.provisional_same_day_quotes)+' · Daterade identitetsankare: '+number(s.dated_identity_anchor_matched));p(el('coverage'),'Preliminärt kvalificerade estimat: '+number(s.provisional_eligible_estimates)+' (inte verifierade köp)');
+    if(s.production_metrics_used)p(el('coverage'),'Samma produktionsmotor för momentum- och riskmått; osäkra underlag markeras separat.');
+    if(s.provisional_filter_reasons){const details=document.createElement('details');const sum=document.createElement('summary');sum.textContent='Orsaker till preliminära exkluderingar';details.append(sum);for(const [reason,count] of Object.entries(s.provisional_filter_reasons))p(details,reason+': '+count);el('coverage').append(details);}
     if(d.ranking_verification?.verified){
       el('ranking').textContent='Verifierad rankning · '+d.price_as_of;
       for(const [m,rows] of Object.entries(d.top50||{})){
@@ -33,10 +35,10 @@ function title(parent,txt){let e=document.createElement('h2');e.textContent=txt;
       }
     }
     if(!d.ranking_verification?.verified&&Object.keys(d.provisional_rankings||{}).length){
-      el('ranking').textContent='PRELIMINÄR MOMENTUMDIAGNOSTIK – delurval, inte köpsignaler. Fullständiga krav på marknadsvärde, likviditet och prisverifiering återstår.';
+      el('ranking').textContent=d.provisional_rankings_note||'PRELIMINÄR MOMENTUMDIAGNOSTIK – delurval, inte köpsignaler. Fullständiga krav på marknadsvärde, likviditet och prisverifiering återstår.';
       for(const [m,rows] of Object.entries(d.provisional_rankings)){
         title(el('ranking'),'Modell '+m);
-        for(const row of rows.slice(0,5))p(el('ranking'),row.rank+'. '+row.ticker+' · '+number(row.score)+' · '+money(row.price)+' · '+row.price_as_of);
+        for(const row of rows.slice(0,5))p(el('ranking'),row.rank+'. '+row.ticker+' · '+number(row.score)+' · '+money(row.price)+' · '+row.price_as_of+(Number.isFinite(row.exit_distance)?' · preliminärt riskavstånd '+money(row.exit_distance):''));
       }
     }
     el('comparison').textContent='OMX Stockholm GI: ' +d.benchmark.status+'. Backtest: '+d.historical_backtest.status;
