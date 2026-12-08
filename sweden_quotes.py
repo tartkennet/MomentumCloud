@@ -36,20 +36,31 @@ def main():
         obs["sources"]["Yahoo_history"]={"status":"IDENTITY_ARCHIVE_UNAVAILABLE","reason":type(e).__name__}
         Path("se-observation.json").write_text(json.dumps(obs));return
     records=json.loads((ROOT/"se-current-reference.json").read_text()); day=obs["expected_price_as_of"]; anchors=mp["anchors"]
-    by_symbol={}; ambiguity=set()
+    by_symbol={}; ambiguity=set(); unmapped=[]
     for rec in records:
         isin=rec["isin"]; pairs=[p for p in anchors.get(isin,[]) if p.get("month","9999")<=day[:7]]
-        if not pairs:continue
+        if not pairs:unmapped.append(rec);continue
         last=max(pairs,key=lambda p:p["month"]); symbol=last["symbol"].strip().replace(" ","-").replace(".","-")+".ST"
         if symbol in by_symbol and by_symbol[symbol]["isin"]!=isin:ambiguity.add(symbol)
         by_symbol[symbol]=dict(isin=isin,pairs=pairs,issuer=rec["issuer_lei"])
     for s in ambiguity:by_symbol.pop(s,None)
+    recovered=0
+    for rec in unmapped:
+        isin=rec["isin"]
+        try:
+            # Search by exact instrument identifier, not a guessed ticker.
+            result=yf.Search(isin,max_results=6).quotes
+            matches=[x for x in result if x.get("symbol","").endswith(".ST") and str(x.get("isin","")).upper()==isin]
+            if len(matches)==1 and matches[0]["symbol"] not in by_symbol and matches[0]["symbol"] not in ambiguity:
+                by_symbol[matches[0]["symbol"]]={"isin":isin,"pairs":[],"issuer":rec["issuer_lei"]}
+                recovered+=1
+        except Exception:pass
     out=ROOT/"se-daily-quotes";out.mkdir(exist_ok=True)
     cal=xcals.get_calendar("XSTO")
     begin=str((datetime.fromisoformat(day)-timedelta(days=450)).date())
     days=[str(x.date()) for x in cal.sessions_in_range(begin,day)];month_last={d[:7]:d for d in days}
     end=str((datetime.fromisoformat(day)+timedelta(days=1)).date())
-    counts=Counter(); provisional=[]; deadline=time.monotonic()+540
+    counts=Counter(); provisional=[]; estimated=[]; eligibility_reasons=Counter(); deadline=time.monotonic()+540
     for i in range(0,len(by_symbol),35):
         if time.monotonic()>deadline:break
         syms=sorted(by_symbol)[i:i+35]
@@ -86,17 +97,48 @@ def main():
                         for n in (21,63,126,252):row["r"+str(n)]=float(tr.iloc[-1]/tr.iloc[-1-n]-1) if len(tr)>n else None
                         for n in (126,252):row["r"+str(n)+"_skip21"]=float(tr.iloc[-22]/tr.iloc[-1-n]-1) if len(tr)>n else None
                         provisional.append(row)
+                        fx=obs.get("sources",{}).get("ECB_USDSEK",{})
+                        if fx.get("status")!="DATED_REFERENCE_RATE" or fx.get("as_of")!=day:
+                            eligibility_reasons["FX_DATE_UNVERIFIED"]+=1
+                        elif row["price"]<strategy.RULES["min_price"]*fx["rate"]:
+                            eligibility_reasons["PRICE_BELOW_EQUIVALENT"]+=1
+                        elif len(f)<20 or (ratio.iloc[-20:]!=1).any():
+                            eligibility_reasons["ADV_SPLIT_OR_HISTORY_UNRESOLVED"]+=1
+                        else:
+                            adv=float((f["Close"]*f["Volume"]).iloc[-20:].mean())
+                            if not math.isfinite(adv):eligibility_reasons["ADV_UNKNOWN"]+=1
+                            elif adv<strategy.RULES["min_adv20"]*fx["rate"]:eligibility_reasons["ADV_BELOW_EQUIVALENT"]+=1
+                            else:
+                                # Dated reported listed shares and sector only; not a current
+                                # authoritative cap or a full issuer-wide share-count estimate.
+                                known=[a for a in identity["pairs"] if a.get("shares_listed") and a["shares_listed"]>0 and a.get("sector") not in (None,"nan","Unclassified")]
+                                if not known:eligibility_reasons["CAP_OR_SECTOR_UNRESOLVED"]+=1
+                                else:
+                                    profile=max(known,key=lambda a:a["month"])
+                                    cap=float(profile["shares_listed"])*row["price"]
+                                    if cap<strategy.RULES["min_market_cap"]*fx["rate"]:eligibility_reasons["ESTIMATED_CAP_BELOW_EQUIVALENT"]+=1
+                                    else:
+                                        estimated.append(dict(row,sector=profile["sector"],cik=identity["issuer"],adv20=adv,estimated_market_cap=cap,profile_month=profile["month"]))
+                                        eligibility_reasons["PROVISIONALLY_ELIGIBLE"]+=1
                 else:counts["identity_or_split_unresolved"]+=1
             except Exception:counts["unavailable"]+=1
         print("SWEDEN_QUOTES_PROGRESS",min(i+35,len(by_symbol)),len(by_symbol),dict(counts),flush=True)
-    obs["sources"]["Yahoo_history"]={"status":"PROVISIONAL_NOT_EXECUTABLE","as_of":day,"mapped":len(by_symbol),"ambiguous_symbols":len(ambiguity),**counts}
+    obs["sources"]["Yahoo_history"]={"status":"PROVISIONAL_NOT_EXECUTABLE","as_of":day,"mapped":len(by_symbol),"ambiguous_symbols":len(ambiguity),"unmapped_isin_search_attempts":len(unmapped),"exact_isin_search_matches":recovered,**counts}
     (out/"manifest.json").write_text(json.dumps(obs["sources"]["Yahoo_history"]))
     (out/"reference.json").write_text(json.dumps(records))
     obs["screening"]["provisional_same_day_quotes"]=counts["same_day_source_close"]
     obs["screening"]["dated_identity_anchor_matched"]=counts["dated_identity_anchor_matched"]
     obs["screening"]["provisional_momentum_records"]=len(provisional)
-    obs["provisional_rankings"]={m:[{k:r[k] for k in ("ticker","price","price_as_of","rank","score","r63")} for r in strategy.rank(provisional,m)[:10]] for m in strategy.WEIGHTS}
-    obs["provisional_rankings_note"]="Incomplete identity-matched subset only; no verified market-cap/ADV or complete eligibility. Not buy signals."
+    unique={}
+    for row in sorted(estimated,key=lambda r:(-r["adv20"],r["ticker"])):
+        if not row.get("cik"):eligibility_reasons["ISSUER_UNRESOLVED"]+=1;continue
+        if row["cik"] in unique:eligibility_reasons["DUPLICATE_ISSUER"]+=1;continue
+        unique[row["cik"]]=row
+    approx=list(unique.values())
+    obs["screening"]["provisional_filter_reasons"]=dict(eligibility_reasons)
+    obs["screening"]["provisional_eligible_estimates"]=len(approx)
+    obs["provisional_rankings"]={m:[{k:r.get(k) for k in ("ticker","price","price_as_of","rank","score","r63","estimated_market_cap","adv20","profile_month")} for r in strategy.rank(approx if approx else provisional,m)[:10]] for m in strategy.WEIGHTS}
+    obs["provisional_rankings_note"]="Partial diagnostic only; prices, ADV, sector and dated share-cap estimates are not complete verified eligibility. No buy signals."
     Path("se-observation.json").write_text(json.dumps(obs))
 if __name__=="__main__":
     try:main()

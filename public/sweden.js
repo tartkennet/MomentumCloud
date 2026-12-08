@@ -24,7 +24,7 @@ function title(parent,txt){let e=document.createElement('h2');e.textContent=txt;
     const s=d.screening||{};
     p(el('coverage'),'Totalt: '+number(s.total)+' · Analyserat: '+number(s.analyzed)+' · Verifierat kvalificerat: '+number(s.qualified)+' · Olöst: '+number(s.unresolved_inputs));
     p(el('coverage'),'Referensdatum: '+(s.universe_as_of||'saknas'));
-    p(el('coverage'),'Preliminära dagskurser: '+number(s.provisional_same_day_quotes)+' · Daterade identitetsankare: '+number(s.dated_identity_anchor_matched));
+    p(el('coverage'),'Preliminära dagskurser: '+number(s.provisional_same_day_quotes)+' · Daterade identitetsankare: '+number(s.dated_identity_anchor_matched));p(el('coverage'),'Preliminärt kvalificerade estimat: '+number(s.provisional_eligible_estimates)+' (inte verifierade köp)');
     if(d.ranking_verification?.verified){
       el('ranking').textContent='Verifierad rankning · '+d.price_as_of;
       for(const [m,rows] of Object.entries(d.top50||{})){

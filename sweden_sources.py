@@ -9,7 +9,7 @@ import requests
 import xml.etree.ElementTree as ET
 import pandas as pd
 import exchange_calendars as xcals
-from sweden_reference import day_snapshot
+from sweden_reference import day_snapshot, delta_day
 URL="https://tradereports.nasdaq.com/shares/trade-reports/post-trade"
 class Links(HTMLParser):
     def __init__(self):super().__init__();self.links=[]
@@ -31,10 +31,18 @@ def check():
             result=day_snapshot(str(sat),Path(t));out["sources"]["ESMA"]=result
             if result["status"]=="VERIFIED_DATED_REFERENCE_SNAPSHOT":
                 ref=json.load(gzip.open(Path(t)/(str(sat)+".json.gz"),"rt"))
-                rows=[r for r in ref["records"] if r["currency"]=="SEK" and r["isin"] and (not r.get("termination") or r["termination"][:10]>day)]
+                base={(r["isin"],r["mic"]):r for r in ref["records"]}
+                current=sat;deltas=[]
+                for dt in range(1,(today-sat).days+1):
+                    delta_date=sat+timedelta(days=dt)
+                    delta=delta_day(str(delta_date),base);deltas.append(delta)
+                    if delta["status"]!="VERIFIED_DATED_DELTA":break
+                    current=delta_date
+                out["sources"]["ESMA"]["delta_results"]=deltas
+                rows=[r for r in base.values() if r["currency"]=="SEK" and r["isin"] and (not r.get("termination") or r["termination"][:10]>day)]
                 Path(os.environ.get("RUNNER_TEMP","/tmp"),"se-current-reference.json").write_text(json.dumps(rows))
                 total=len({r["isin"] for r in rows})
-                out["screening"].update(total=total,unresolved_inputs=total,universe_as_of=str(sat))
+                out["screening"].update(total=total,unresolved_inputs=total,universe_as_of=str(current),reference_complete_through_current_day=current==today)
         except Exception as e:out["sources"]["ESMA"]={"status":type(e).__name__}
     try:
         r=requests.get(URL,timeout=35); r.raise_for_status(); p=Links();p.feed(r.text)
