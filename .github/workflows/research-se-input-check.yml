@@ -1,0 +1,41 @@
+name: Isolated Swedish input audit
+on:
+  push:
+    branches: [research-se-input-check-20261208]
+    paths: ['research/sweden_checkpoint.py', '.github/workflows/research-se-input-check.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Read frozen source archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download momentum2-paper-inputs-v1 -p 'sweden_quotes_2026-12-08_48179831920.sealed' -p 'sweden_journal_48179831920_1.sealed' --dir "$RUNNER_TEMP"
+      - name: Audit one observation
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: python research/sweden_checkpoint.py "$RUNNER_TEMP" > "$RUNNER_TEMP/result.json"
+      - name: Report aggregate coverage
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os, json, urllib.parse
+          result=json.loads((Path(os.environ['RUNNER_TEMP'])/'result.json').read_text().splitlines()[-1])
+          print(result)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: print('~~~json',json.dumps(result,indent=2),'~~~',sep='\n',file=f)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: print('counts='+json.dumps(result,separators=(',',':')),file=f)
+          PY
+        id: coverage
+      - name: Coverage ${{ steps.coverage.outputs.counts }}
+        run: 'true'
