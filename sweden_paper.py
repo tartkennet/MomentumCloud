@@ -47,7 +47,7 @@ def report(state,now,observation):
         price_as_of=None,ranking_verification={"verified":False},status="DATA_BLOCKED",accounts=accounts,
         weights=strategy.WEIGHTS,risk_rules={**strategy.RULES,"fx_fee":0,"commission_min_sek":1,"threshold_currency":"USD equivalent in SEK"},
         benchmark={"name":"OMX Stockholm GI","status":"DATA_BLOCKED"},currency="SEK",screening=observation.get("screening",{}),
-        sources=observation.get("sources",{}),errors=observation.get("errors",[]),expected_price_as_of=observation.get("expected_price_as_of"),
+        sources=observation.get("sources",{}),provisional_rankings=observation.get("provisional_rankings",{}),provisional_rankings_note=observation.get("provisional_rankings_note"),errors=observation.get("errors",[]),expected_price_as_of=observation.get("expected_price_as_of"),
         journal_evidence={"run":os.getenv("GITHUB_RUN_ID"),"attempt":os.getenv("GITHUB_RUN_ATTEMPT"),"source_commit":os.getenv("GITHUB_SHA")},
         accounting_audit={"status":"PASS","models":3},historical_backtest={"status":"DATA_BLOCKED","reason":"Missing independently verified complete point-in-time panel."})
 
@@ -98,6 +98,12 @@ def main():
             observation["sources"]["Yahoo_history"]["archive_sha256"]=hashlib.sha256(quote_sealed.read_bytes()).hexdigest()
         state["runs"].append({"at":now.isoformat(),"source_run":os.getenv("GITHUB_RUN_ID"),"observation":observation})
         r=report(state,now,observation)
+        levels=observation.get("benchmark_levels",{})
+        anchor=levels.get(state["start_date"])
+        if anchor:
+            points=[{"date":d,"nav_sek":INITIAL*v/anchor,"return_pct":100*(v/anchor-1)} for d,v in sorted(levels.items()) if d>=state["start_date"]]
+            r["benchmark"]={"name":"OMX Stockholm GI","status":"VERIFIED" if points[-1]["date"]==observation.get("expected_price_as_of") else "VERIFIED_PRIOR_DATE",
+                            "as_of":points[-1]["date"],"source":"FRED NASDAQOMXSGI","anchor":anchor,"curve":points}
         panel_path=Path("se-verified-panel.json")
         if panel_path.exists():
             try:

@@ -9,6 +9,7 @@ from pathlib import Path
 from datetime import datetime,timedelta
 from collections import Counter
 import pandas as pd
+import momentum2_strategy as strategy
 import yfinance as yf
 import exchange_calendars as xcals
 from cache_momentum_inputs import transfer
@@ -48,7 +49,7 @@ def main():
     begin=str((datetime.fromisoformat(day)-timedelta(days=450)).date())
     days=[str(x.date()) for x in cal.sessions_in_range(begin,day)];month_last={d[:7]:d for d in days}
     end=str((datetime.fromisoformat(day)+timedelta(days=1)).date())
-    counts=Counter(); samples=[]; deadline=time.monotonic()+540
+    counts=Counter(); provisional=[]; deadline=time.monotonic()+540
     for i in range(0,len(by_symbol),35):
         if time.monotonic()>deadline:break
         syms=sorted(by_symbol)[i:i+35]
@@ -65,12 +66,26 @@ def main():
                 last=f.index[-1].strftime("%Y-%m-%d")
                 if last!=day:counts["stale_close"]+=1;continue
                 counts["same_day_source_close"]+=1
-                checks=[]
+                checks=[]; restored=[]
+                ratio=f["Stock Splits"].fillna(0).where(lambda x:x>0,1.) if "Stock Splits" in f else pd.Series(1.,index=f.index)
+                factor=ratio.iloc[::-1].cumprod().iloc[::-1]/ratio
                 for a in identity["pairs"]:
                     d=month_last.get(a["month"])
                     if d and a.get("close") and pd.Timestamp(d) in f.index and a["month"]<day[:7]:
-                        checks.append(abs(float(f.loc[pd.Timestamp(d),"Close"])/a["close"]-1)<.005)
-                if checks and all(checks):counts["dated_identity_anchor_matched"]+=1
+                        p=float(f.loc[pd.Timestamp(d),"Close"])
+                        checks.append(abs(p/a["close"]-1)<.005)
+                        restored.append(abs(p*float(factor.loc[pd.Timestamp(d)])/a["close"]-1)<.005)
+                if checks and (all(checks) or all(restored)):
+                    counts["dated_identity_anchor_matched"]+=1
+                    if not all(checks):counts["split_reconstruction_anchor_matched"]+=1
+                    # A diagnostic ranking only: total-return adjusted closes from
+                    # the same provider do NOT certify caps, daily raw or action/fees.
+                    tr=f["Adj Close"].dropna() if "Adj Close" in f else pd.Series(dtype=float)
+                    if len(tr)>=64 and tr.index[-1].strftime("%Y-%m-%d")==day and (tr>0).all():
+                        row={"ticker":symbol,"price":float(f.iloc[-1]["Close"]),"currency":"SEK","price_as_of":day}
+                        for n in (21,63,126,252):row["r"+str(n)]=float(tr.iloc[-1]/tr.iloc[-1-n]-1) if len(tr)>n else None
+                        for n in (126,252):row["r"+str(n)+"_skip21"]=float(tr.iloc[-22]/tr.iloc[-1-n]-1) if len(tr)>n else None
+                        provisional.append(row)
                 else:counts["identity_or_split_unresolved"]+=1
             except Exception:counts["unavailable"]+=1
         print("SWEDEN_QUOTES_PROGRESS",min(i+35,len(by_symbol)),len(by_symbol),dict(counts),flush=True)
@@ -79,6 +94,9 @@ def main():
     (out/"reference.json").write_text(json.dumps(records))
     obs["screening"]["provisional_same_day_quotes"]=counts["same_day_source_close"]
     obs["screening"]["dated_identity_anchor_matched"]=counts["dated_identity_anchor_matched"]
+    obs["screening"]["provisional_momentum_records"]=len(provisional)
+    obs["provisional_rankings"]={m:[{k:r[k] for k in ("ticker","price","price_as_of","rank","score","r63")} for r in strategy.rank(provisional,m)[:10]] for m in strategy.WEIGHTS}
+    obs["provisional_rankings_note"]="Incomplete identity-matched subset only; no verified market-cap/ADV or complete eligibility. Not buy signals."
     Path("se-observation.json").write_text(json.dumps(obs))
 if __name__=="__main__":
     try:main()

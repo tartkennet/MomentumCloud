@@ -15,15 +15,31 @@ function title(parent,txt){let e=document.createElement('h2');e.textContent=txt;
       const c=document.createElement('article');c.className='card';title(c,'Modell '+m+(m==='A'?' · Huvudportfölj':''));
       p(c,'Värde: '+money(a.nav_sek));p(c,'Kassa: '+money(a.cash_sek));p(c,'Avkastning sedan start: '+number(a.return_pct)+' %');
       p(c,'Dagsförändring: '+money(a.daily_change_sek));p(c,'Kostnader: '+money(a.fees_sek));p(c,'Innehav: '+a.positions.length+' / 10');
-      p(c,'Vikter: '+Object.values(d.weights[m]).map(x=>Math.round(x*100)+' %').join(' / '));p(c,'Bokförda paper-affärer: '+a.trades.length);
-      for(const row of a.positions)p(c,row.ticker+' · '+row.quantity+' st · '+money(row.value_sek));
+      p(c,'Vikter: '+Object.values(d.weights[m]).map(x=>Math.round(x*100)+' %').join(' / '));p(c,'Bokförda paper-affärer: '+a.trades.length);p(c,'Riskexponering: '+number(a.exposure_target===undefined?null:a.exposure_target*100)+' %');
+      for(const row of a.positions)p(c,row.ticker+' · '+row.quantity+' st · '+money(row.value_sek)+' · Score '+number(row.score)+' · Kursdag '+(row.price_as_of||'ej verifierad'));
+      for(const row of (a.pending?.orders||[]))p(c,'PLANERAD (ej bokförd): '+row.side+' '+row.quantity+' '+row.ticker);
       for(const row of a.trades)p(el('trades'),m+' · '+row.side+' '+row.quantity+' '+row.ticker+' · '+money(row.price_sek));
       el('models').append(c);
     }
     const s=d.screening||{};
     p(el('coverage'),'Totalt: '+number(s.total)+' · Analyserat: '+number(s.analyzed)+' · Verifierat kvalificerat: '+number(s.qualified)+' · Olöst: '+number(s.unresolved_inputs));
     p(el('coverage'),'Referensdatum: '+(s.universe_as_of||'saknas'));
-    el('comparison').textContent='OMX Stockholm GI: '+d.benchmark.status+'. Backtest: '+d.historical_backtest.status;
-    for(const [k,v] of Object.entries(d.sources||{}))p(el('sources'),k+': '+v.status+(v.as_of?' · '+v.as_of:''));
+    p(el('coverage'),'Preliminära dagskurser: '+number(s.provisional_same_day_quotes)+' · Daterade identitetsankare: '+number(s.dated_identity_anchor_matched));
+    if(d.ranking_verification?.verified){
+      el('ranking').textContent='Verifierad rankning · '+d.price_as_of;
+      for(const [m,rows] of Object.entries(d.top50||{})){
+        title(el('ranking'),'Modell '+m);
+        for(const row of rows.slice(0,10))p(el('ranking'),row.rank+'. '+row.ticker+' · '+number(row.score)+' · '+money(row.price));
+      }
+    }
+    if(!d.ranking_verification?.verified&&Object.keys(d.provisional_rankings||{}).length){
+      el('ranking').textContent='PRELIMINÄR MOMENTUMDIAGNOSTIK – delurval, inte köpsignaler. Fullständiga krav på marknadsvärde, likviditet och prisverifiering återstår.';
+      for(const [m,rows] of Object.entries(d.provisional_rankings)){
+        title(el('ranking'),'Modell '+m);
+        for(const row of rows.slice(0,5))p(el('ranking'),row.rank+'. '+row.ticker+' · '+number(row.score)+' · '+money(row.price)+' · '+row.price_as_of);
+      }
+    }
+    el('comparison').textContent='OMX Stockholm GI: ' +d.benchmark.status+'. Backtest: '+d.historical_backtest.status;
+    for(const [k,v] of Object.entries(d.sources||{}))p(el('sources'),k+': '+v.status+(v.as_of?' · '+v.as_of:'')+(Number.isFinite(v.same_day_source_close)?' · '+v.same_day_source_close+' preliminära dagskurser':''));
   }catch(e){el('status').textContent='DELIVERY BLOCKED';el('errors').textContent=e.message;}
 })();

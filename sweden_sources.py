@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from urllib.parse import urljoin,urlparse
 from html.parser import HTMLParser
 import requests
+import xml.etree.ElementTree as ET
 import pandas as pd
 import exchange_calendars as xcals
 from sweden_reference import day_snapshot
@@ -55,9 +56,18 @@ def check():
     except Exception as e:out["sources"]["Nasdaq_regulatory"]={"status":type(e).__name__}
     try:
         r=requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",params={"id":"NASDAQOMXSGI","cosd":str(today-timedelta(days=550)),"coed":day},timeout=40);r.raise_for_status()
-        df=pd.read_csv(io.BytesIO(r.content));df=df.dropna(); latest=str(df.iloc[-1,0])
+        df=pd.read_csv(io.BytesIO(r.content));df.iloc[:,1]=pd.to_numeric(df.iloc[:,1],errors="coerce");df=df.dropna(); latest=str(df.iloc[-1,0])
+        levels={str(d):float(v) for d,v in zip(df.iloc[:,0],df.iloc[:,1]) if pd.notna(v) and float(v)>0}
+        out["benchmark_levels"]=levels
         out["sources"]["OMXSGI"]={"status":"DATED_INDEX_LEVEL_AVAILABLE" if latest==day else "STALE_INDEX","as_of":latest,"observations":len(df)}
     except Exception as e:out["sources"]["OMXSGI"]={"status":type(e).__name__}
+    try:
+        r=requests.get("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",timeout=25);r.raise_for_status()
+        tree=ET.fromstring(r.content);dated=next(c for c in tree.iter() if c.attrib.get("time"))
+        rates={c.attrib["currency"]:float(c.attrib["rate"]) for c in dated if "currency" in c.attrib}
+        fx_day=dated.attrib["time"];rate=rates["SEK"]/rates["USD"]
+        out["sources"]["ECB_USDSEK"]={"status":"DATED_REFERENCE_RATE" if fx_day==day else "STALE_REFERENCE_RATE","as_of":fx_day,"rate":rate,"role":"USD-equivalent eligibility thresholds only; no SEK cash conversion"}
+    except Exception as e:out["sources"]["ECB_USDSEK"]={"status":type(e).__name__}
     out["errors"]=["DAILY_RAW_OHLC_AND_ACTIONS_NOT_RECONCILED","CURRENT_PROFILES_NOT_VERIFIED","COMPLETE_RANKING_NOT_VERIFIED"]
     return out
 if __name__=="__main__":
