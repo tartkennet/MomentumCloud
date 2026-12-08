@@ -377,5 +377,71 @@
     "initial_archives": 10,
     "final_archive_run": 48158426369,
     "additional_archives": 8
+  },
+  "saved_direct_raw_evidence": {
+    "status": "PARTIAL_INDEPENDENT_RAW_TICKER_RECEIPTS_RECOVERED",
+    "unique_nonconflicting_raw_rows": 363504,
+    "unique_tickers": 410,
+    "raw_date_range": [
+      "2021-10-07",
+      "2026-10-02"
+    ],
+    "early_raw_rows": 115983,
+    "early_raw_tickers": 384,
+    "early_raw_days": 309,
+    "early_raw_date_range": [
+      "2021-10-07",
+      "2022-12-28"
+    ],
+    "early_rows_per_day_range": [
+      357,
+      382
+    ],
+    "early_adjusted_raw_comparison": {
+      "no_adjusted_comparator": 7948,
+      "compared": 108035,
+      "match_all": 107573,
+      "mismatch": 462,
+      "price_mismatch": 462,
+      "volume_mismatch": 462
+    },
+    "source_observations": {
+      "classification": 123453,
+      "universe-exit-evidence-0": 34727,
+      "universe-exit-evidence-1": 32932,
+      "universe-exit-evidence-2": 31286,
+      "universe-exit-evidence-3": 32322,
+      "universe-exit-evidence-4": 30255,
+      "universe-exit-evidence-5": 33747,
+      "universe-exit-evidence-6": 31399,
+      "universe-exit-evidence-7": 30332,
+      "selection_raw": 363504
+    },
+    "discarded_conflicting_ticker_days": 0,
+    "invalid_observations": {},
+    "overlap_open_close_volume_matching": 244207,
+    "overlap_disagreement": 0,
+    "overlap_grouped_bar_absent": 1190,
+    "archive_sha256": {
+      "MomentumCloud_recovery_checkpoint_20261012.zip": "919b82272e3db88edb920c7ec2436c31838d72eef70d366a1f8e25ce62a058cb",
+      "MomentumCloud_prisunderlag_2026-10-08.zip": "944eee42610b3e12f150c23653680de6688564d723d475c174efdae4397cca8b",
+      "MomentumCloud_Core_data_20261028.zip": "7f200dd31420ef872247efd87a1ec1291e3cc4fe0edf734372bd9096f26e6b22"
+    },
+    "limitations": [
+      "Ticker-specific original RAW receipts, not market-wide snapshots.",
+      "No automatic fill of full market panel or proof of historical eligibility. Conflicting observations quarantined.",
+      "Price archive selection was outcome-dependent; using only these names as a backtest universe would create bias."
+    ]
+  },
+  "swedish_tax_corporate_action_source": {
+    "run": 48179584481,
+    "sections": 8,
+    "index_companies": 1655,
+    "unique_name_matching_isins": 702,
+    "pages_attempted": 634,
+    "dated_event_pages": 560,
+    "dated_event_text_rows": 2408,
+    "archive_sha256": "d7d49c1dab1992cbabe0bc12ddef89723c26aaae4efc07328ebc1b92a1e9b82b",
+    "status": "EVIDENCE_NOT_FULL_ACTION_PANEL"
   }
 }

@@ -1,0 +1,23 @@
+name: Swedish tax and vendor split reconciliation
+on:
+  push:
+    branches: [research-momentum-se-us-20261208]
+    paths: ['research_se_action_reconcile.py','.github/workflows/research_se_action_reconcile.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pandas requests cryptography
+      - run: python research_se_action_reconcile.py
