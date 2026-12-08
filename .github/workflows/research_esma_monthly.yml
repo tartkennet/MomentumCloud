@@ -1,0 +1,36 @@
+name: Swedish dated reference recovery monthly checkpoints
+on:
+  workflow_dispatch:
+  push:
+    branches: [research-momentum-se-us-20261208]
+    paths: ['research_esma_monthly.py','.github/workflows/research_esma_monthly.yml']
+permissions:
+  contents: write
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        year: [2020,2021,2022,2023,2024,2025,2026]
+    env:
+      POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - run: python research_esma_monthly.py ${{ matrix.year }}
+      - run: python cache_momentum_inputs.py seal --cache-dir "$RUNNER_TEMP/esma-monthly" --sealed "research_esma_monthly_${{ matrix.year }}_${{ github.run_id }}.sealed"
+      - run: gh release upload momentum2-paper-inputs-v1 "research_esma_monthly_${{ matrix.year }}_${{ github.run_id }}.sealed"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-esma-monthly-${{ matrix.year }}
+          path: research-esma-monthly-aggregate.json
+          retention-days: 7
