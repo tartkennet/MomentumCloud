@@ -324,19 +324,20 @@
     "archived_run": 48159574723
   },
   "sweden_production": {
-    "run": 48158834817,
+    "run": 48159407546,
     "market": "SE",
     "version": "momentumcloud-2.0-se-20261208",
     "initial_sek_per_model": 25000,
-    "verified_reference_sek_stocks": 691,
+    "verified_reference_sek_stocks": 693,
     "provisional_same_day_quotes": 643,
-    "dated_identity_anchor_matched": 398,
+    "dated_identity_anchor_matched": 397,
     "provisional_momentum_records": 397,
     "provisional_eligible_estimates": 106,
     "verified_paper_trades": 0,
     "status": "DATA_BLOCKED",
     "source_as_of": "2026-12-08",
-    "note": "Independent encrypted server journal delivered by immutable branch commit. No change to US cohort. Nasdaq official regulatory data timeout, genuine benchmark stale, daily raw/issuer/action panel not certified."
+    "note": "Official weekly reference plus 3 days of verified ESMA deltas; market reference current. Daily prices still only provisional, Nasdaq regulatory endpoint times out, current index not complete.",
+    "reference_complete_through_current_day": true
   },
   "us_dividends": {
     "run": 48156614025,
