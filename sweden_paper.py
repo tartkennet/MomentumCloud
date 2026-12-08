@@ -17,6 +17,10 @@ def new_state(now):
 def verify(state):
     assert state["version"]==VERSION and state["market"]=="SE" and state["initial_sek"]==INITIAL
     assert set(state["accounts"])==set(strategy.WEIGHTS)
+    if "engine" in state:
+        from sweden_engine import ledger_audit
+        ledger_audit(state["engine"])
+        return True
     for a in state["accounts"].values():
         cash=INITIAL; held=Counter(); ids=set()
         for t in a["trades"]:
@@ -36,7 +40,7 @@ def report(state,now,observation):
     accounts={}
     for m,a in state["accounts"].items():
         nav=a["cash_sek"] if not a["positions"] else None
-        accounts[m]=dict(**a,nav_sek=nav,return_pct=100*(nav/INITIAL-1) if nav is not None else None,
+        accounts[m]=dict(a,nav_sek=nav,return_pct=100*(nav/INITIAL-1) if nav is not None else None,
             daily_change_sek=None,daily_change_pct=None,fees_sek=sum(t["fees_sek"] for t in a["trades"]))
     return dict(schema_version=2,version=VERSION,market="SE",mode="PAPER_ONLY",live_approved=False,broker_orders_enabled=False,
         primary_model="A",start_date=state["start_date"],initial_sek=INITIAL,generated_at=now.isoformat(),last_success_at=None,
@@ -57,6 +61,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         d=Path(d); private=d/"private";private.mkdir()
         remote=git("ls-remote","--heads","origin","refs/heads/"+BRANCH)
+        prior_report=None
         if remote:
             git("fetch","--no-tags","origin","refs/heads/"+BRANCH)
             base=git("rev-parse","FETCH_HEAD")
@@ -66,6 +71,7 @@ def main():
             assert hashlib.sha256(sealed.read_bytes()).hexdigest()==meta["sha256"]
             transfer("unseal",private,sealed)
             state=json.loads((private/"state.json").read_text())
+            prior_report=json.loads((private/"report.json").read_text())
             assert strategy.digest(state)==meta["state_sha256"]
             verify(state)
         else:
@@ -83,8 +89,39 @@ def main():
             subprocess.run(["gh","release","upload","momentum2-paper-inputs-v1",str(raw_sealed)],check=True,timeout=180)
             observation["sources"]["Nasdaq_regulatory"]["archive_sha256"]=hashlib.sha256(raw_sealed.read_bytes()).hexdigest()
             observation["sources"]["Nasdaq_regulatory"]["archive_asset"]=raw_asset
+        daily_quotes=Path(os.environ.get("RUNNER_TEMP","/tmp"))/"se-daily-quotes"
+        if (daily_quotes/"manifest.json").exists():
+            quote_asset="sweden_quotes_"+observation["expected_price_as_of"]+"_"+os.environ["GITHUB_RUN_ID"]+".sealed"
+            quote_sealed=d/quote_asset;transfer("seal",daily_quotes,quote_sealed)
+            subprocess.run(["gh","release","upload","momentum2-paper-inputs-v1",str(quote_sealed)],check=True,timeout=180)
+            observation["sources"]["Yahoo_history"]["archive_asset"]=quote_asset
+            observation["sources"]["Yahoo_history"]["archive_sha256"]=hashlib.sha256(quote_sealed.read_bytes()).hexdigest()
         state["runs"].append({"at":now.isoformat(),"source_run":os.getenv("GITHUB_RUN_ID"),"observation":observation})
         r=report(state,now,observation)
+        panel_path=Path("se-verified-panel.json")
+        if panel_path.exists():
+            try:
+                from sweden_engine import advance
+                import exchange_calendars as xcals
+                engine,accepted=advance(state.get("engine"),json.loads(panel_path.read_text()),now,state["start_date"],xcals.get_calendar("XSTO"))
+                if accepted:
+                    state["engine"]=engine
+                    state["accounts"]=accepted["accounts"]
+                    r.update(accepted,version=VERSION,market="SE",currency="SEK",generated_at=now.isoformat(),mode="PAPER_ONLY",
+                             journal_evidence=r["journal_evidence"],historical_backtest=r["historical_backtest"])
+                    r["sources"]=observation.get("sources",{})
+                    r["benchmark"]={"name":"OMX Stockholm GI","status":"VERIFIED_SOURCE"}
+            except (ValueError,RuntimeError) as e:
+                r["errors"].append(str(e))
+        if "engine" in state and r["status"]=="DATA_BLOCKED" and prior_report:
+            # Preserve accepted holdings, deals and prior marked values with explicit
+            # price dates. A failed refresh never advances last_success_at.
+            for k in ("accounts","price_as_of","last_success_at","top50","benchmark"):
+                if k in prior_report:r[k]=prior_report[k]
+            r["ranking_verification"]={"verified":False,"as_of":r["price_as_of"]}
+            for a in r["accounts"].values():
+                a["daily_change_sek"]=None;a["daily_change_pct"]=None
+        verify(state)
         (private/"state.json").write_text(json.dumps(state,allow_nan=False))
         (private/"report.json").write_text(json.dumps(r,allow_nan=False))
         asset="sweden_journal_"+os.environ["GITHUB_RUN_ID"]+"_"+os.environ.get("GITHUB_RUN_ATTEMPT","1")+".sealed"

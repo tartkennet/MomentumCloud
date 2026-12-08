@@ -1,5 +1,5 @@
 """Daily free-source checks; no historical price or incomplete rank promoted to live."""
-import json, tempfile, re, gzip, hashlib, io, os
+import json, tempfile, re, gzip, hashlib, io, os, shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -31,6 +31,7 @@ def check():
             if result["status"]=="VERIFIED_DATED_REFERENCE_SNAPSHOT":
                 ref=json.load(gzip.open(Path(t)/(str(sat)+".json.gz"),"rt"))
                 rows=[r for r in ref["records"] if r["currency"]=="SEK" and r["isin"] and (not r.get("termination") or r["termination"][:10]>day)]
+                Path(os.environ.get("RUNNER_TEMP","/tmp"),"se-current-reference.json").write_text(json.dumps(rows))
                 total=len({r["isin"] for r in rows})
                 out["screening"].update(total=total,unresolved_inputs=total,universe_as_of=str(sat))
         except Exception as e:out["sources"]["ESMA"]={"status":type(e).__name__}

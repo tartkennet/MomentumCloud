@@ -8,6 +8,7 @@ on:
     - cron: '20 18 * * 1-5'
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: sweden-independent-paper
   cancel-in-progress: false
@@ -26,7 +27,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt
-      - run: python -m py_compile sweden_paper.py sweden_sources.py sweden_reference.py
+      - run: pip install -r requirements.txt yfinance
+      - run: python -m py_compile sweden_paper.py sweden_sources.py sweden_reference.py sweden_engine.py sweden_test.py sweden_quotes.py
+      - run: python sweden_test.py
       - run: python sweden_sources.py
+      - run: python sweden_quotes.py
       - run: python sweden_paper.py
