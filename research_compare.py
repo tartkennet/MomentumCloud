@@ -134,7 +134,7 @@ def se():
         divs[:,j]=(d.get("Dividends",pd.Series(0,index=idx)).fillna(0)*future).to_numpy()
     return idx,columns,fields,splits,divs,dict(screener_total=total,stockholm_symbols=len(names),downloaded=len(frames),failed=failed,reference_scope="current Yahoo Stockholm equity list; delisted missing",pages=pages,pagination_error=pagination_error,first_day=idx[0],last_day=idx[-1],sessions=len(idx))
 
-def replay(data, rates, market, begin, end):
+def replay(data, rates, market, begin, end, policy='BASELINE', fee_scale=1.):
     idx,cols,fields,splits,divs,_=data
     o,c,v,h,l=[m.astype(float) for m in fields]
     ex=np.ones(len(idx)) if market=="SE" else rates.reindex(rates.index.union(idx)).sort_index().ffill().reindex(idx).to_numpy()
@@ -157,7 +157,7 @@ def replay(data, rates, market, begin, end):
         factor=np.cumprod(splits[i-13:i+1][::-1],axis=0)[::-1]/splits[i-13:i+1]
         atr[i]=np.mean(tr[i-13:i+1]/factor,axis=0)
     def fee(n,i):
-        return max((1. if market=="SE" else ex[i]),n*.0025)+n*(.0015+(0 if market=="SE" else .0025))
+        return fee_scale*(max((1. if market=="SE" else ex[i]),n*.0025)+n*(.0015+(0 if market=="SE" else .0025)))
     # No historical market cap or sector classifier in this diagnostic. No market regime.
     # SEK threshold translated using contemporaneous FX to match USD price/ADV in Sweden.
     limitfx=np.ones(len(idx)) if market=="US" else rates.reindex(rates.index.union(idx)).sort_index().ffill().reindex(idx).to_numpy()
@@ -165,19 +165,20 @@ def replay(data, rates, market, begin, end):
     if start<64 or stop-start<60:raise ValueError("INSUFFICIENT_COMMON_TEST_PERIOD")
     results={}
     for model,weights in WEIGHTS.items():
-        cash=INITIAL; q={}; peaks={}; cool={}; pending=None; curve=[]; cost=0.; traded=0.; buys=sells=0; missing=0; last={}
+        cash=INITIAL; q={}; peaks={}; cool={}; pending=None; curve=[]; cost=0.; traded=0.; buys=sells=0; missing=0; last={}; risk_sells=0; rotation_sells=0; cash_weights=[]
         for i in range(start,stop):
             if not np.isfinite(ex[i]) or not np.isfinite(limitfx[i]):raise ValueError("FX_GAP")
             for j in list(q):
                 if splits[i,j]!=1:
                     q[j]*=splits[i,j];peaks[j]/=splits[i,j];last[j]/=splits[i,j]
-                cash+=q[j]*divs[i,j]*ex[i]*(1-(0 if market=="SE" else .0025))
+                cash+=q[j]*divs[i,j]*ex[i]*(1-fee_scale*(0 if market=="SE" else .0025))
             if pending is not None:
                 picks,forced=pending
                 for j in list(q):
                     if j not in picks or j in forced:
                         if not np.isfinite(o[i,j]) or o[i,j]<=0:missing+=1;continue
                         n=q.pop(j)*o[i,j]*ex[i]; ch=fee(n,i);cash+=n-ch;cost+=ch;traded+=n;sells+=1
+                        risk_sells+=int(j in forced);rotation_sells+=int(j not in forced)
                         peaks.pop(j,None);last.pop(j,None)
                 # Approximately equal-weight whole-share allocation; no forced rebalance of retained positions.
                 nav=cash+sum(q[j]*(o[i,j]*ex[i] if np.isfinite(o[i,j]) else last[j]) for j in q)
@@ -192,12 +193,15 @@ def replay(data, rates, market, begin, end):
             for j in q:
                 if np.isfinite(c[i,j]) and c[i,j]>0:
                     last[j]=c[i,j]*ex[i];peaks[j]=max(peaks[j],c[i,j])
-                    if np.isfinite(atr[i,j]) and c[i,j]<peaks[j]-RULES["atr_multiple"]*atr[i,j]:
+                    if policy!="MONTHLY_NO_STOP" and np.isfinite(atr[i,j]) and c[i,j]<peaks[j]-RULES["atr_multiple"]*atr[i,j]:
                         forced.add(j);cool[j]=i+RULES["cooldown_sessions"]
                 else:missing+=1 # stale mark only; report count, do not claim exact performance
-            nav=cash+sum(q[j]*last[j] for j in q);curve.append(nav)
+            nav=cash+sum(q[j]*last[j] for j in q);curve.append(nav);cash_weights.append(cash/nav if nav>0 else 0.)
             monthly=i==start or (i+1<stop and idx[i][:7]!=idx[i+1][:7])
-            if i+1<stop and (monthly or forced or len(q)<10):
+            if i+1<stop and policy=="MONTHLY_RISK_ONLY" and forced and not monthly:
+                # Daily protective exits leave proceeds in cash until scheduled rotation.
+                pending=([j for j in q if j not in forced],forced)
+            if i+1<stop and (monthly or (policy=="BASELINE" and (forced or len(q)<10))):
                 eligible=np.isfinite(rs["r63"][i])&(rs["r63"][i]>0)&(c[i]>=RULES["min_price"]*limitfx[i])&(adv[i]>=RULES["min_adv20"]*limitfx[i])
                 js=np.flatnonzero(eligible)
                 num=np.zeros(len(js));den=np.zeros(len(js))
@@ -213,8 +217,8 @@ def replay(data, rates, market, begin, end):
                 picks=list(dict.fromkeys(retained+[j for j in ranked if j not in forced and cool.get(j,-1)<i]))[:10]
                 pending=(picks,forced)
         ar=np.array(curve);dd=ar/np.maximum.accumulate(ar)-1;yrs=(pd.Timestamp(idx[stop-1])-pd.Timestamp(idx[start])).days/365.25
-        results[model]=dict(final_sek=round(float(ar[-1]),2),total_return_pct=round(float((ar[-1]/INITIAL-1)*100),2),annualized_pct=round(float(((ar[-1]/INITIAL)**(1/yrs)-1)*100),2),max_drawdown_pct=round(float(dd.min()*100),2),fees_sek=round(cost,2),buys=buys,sells=sells,turnover_pct=round(traded/INITIAL*100,2),missing_held_price_or_execution_observations=missing)
-    return dict(start=idx[start],end=idx[stop-1],sessions=stop-start,models=results)
+        results[model]=dict(final_sek=round(float(ar[-1]),2),total_return_pct=round(float((ar[-1]/INITIAL-1)*100),2),annualized_pct=round(float(((ar[-1]/INITIAL)**(1/yrs)-1)*100),2),max_drawdown_pct=round(float(dd.min()*100),2),fees_sek=round(cost,2),buys=buys,sells=sells,turnover_pct=round(traded/INITIAL*100,2),missing_held_price_or_execution_observations=missing,risk_sells=risk_sells,rotation_sells=rotation_sells,average_cash_pct=round(float(np.mean(cash_weights)*100),2))
+    return dict(start=idx[start],end=idx[stop-1],sessions=stop-start,policy=policy,fee_scale=fee_scale,models=results)
 
 def main(root, output):
     out=dict(status="PRELIMINARY_MOMENTUM_DIAGNOSTIC_NOT_CERTIFIED",live_approved=False,broker_orders_enabled=False,
@@ -241,6 +245,27 @@ def main(root, output):
         for m,d in eligible.items():
             try: out[m]=replay(d,rates,m,begin,end)
             except Exception as e:out[m+"_replay_error"]=type(e).__name__+":"+str(e)[:140] if isinstance(e,ValueError) else type(e).__name__
+        # Fixed research-only alternatives chosen before examining their results.
+        # Last twelve months are a separate historical check, not a truly unseen out-of-sample period.
+        out["variants"]={}
+        for m,d in eligible.items():
+            windows=[("full",begin,end)]
+            if m=="SE" and begin>"2021-12-01":
+                windows.append(("swedish_five_year","2021-12-01",str(d[0][-1])))
+            if begin<"2025-12-01" and end>="2026-10-01":
+                windows.append(("recent_year","2025-12-01",end))
+            variants=out["variants"][m]={}
+            for label,lo,hi in windows:
+                variants[label]={}
+                for policy,cost_factor in [("BASELINE",1.),("BASELINE",0.),("MONTHLY_RISK_ONLY",1.),("MONTHLY_NO_STOP",1.)]:
+                    key=policy+("_ZERO_COST_COUNTERFACTUAL" if cost_factor==0 else "")
+                    try:
+                        if label=="full" and policy=="BASELINE" and cost_factor==1. and m in out:
+                            variants[label][key]=out[m]
+                        else:
+                            variants[label][key]=replay(d,rates,m,lo,hi,policy,cost_factor)
+                    except Exception as e:
+                        variants[label][key]={"error":type(e).__name__}
         if "SE" in eligible and begin>"2021-12-01":
             try: out["SE_full_window"]=replay(eligible["SE"],rates,"SE","2021-12-01",str(eligible["SE"][0][-1]))
             except Exception as e: out["SE_full_window_error"]=type(e).__name__
