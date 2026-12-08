@@ -13,6 +13,10 @@ INITIAL=25000.
 END="2026-12-01" # exclusive; freeze before paper cohort
 START="2020-12-01" # warmup before desired 5-year window
 
+def json_default(value):
+    if isinstance(value,np.generic):return value.item()
+    raise TypeError(type(value).__name__)
+
 def read(p):
     return json.loads(gzip.open(p,"rt").read() if str(p).endswith(".gz") else p.read_text())
 
@@ -86,8 +90,12 @@ def se():
     logging.getLogger("yfinance").disabled=True
     query=yf.EquityQuery("eq",["region","se"])
     names=[];total=None
-    for offset in range(0,2000,250):
-        result=yf.screen(query,offset=offset,size=250,sortField="ticker",sortAsc=True)
+    pages=0; pagination_error=None
+    for offset in range(0,10000,250):
+        try:result=yf.screen(query,offset=offset,size=250,sortField="ticker",sortAsc=True)
+        except Exception as e:
+            pagination_error=type(e).__name__;break
+        pages+=1
         total=result.get("total",total)
         chunk=result.get("quotes",[])
         if not chunk:break
@@ -124,7 +132,7 @@ def se():
             fields[k][:,j]=(d[f]/future if f=="Volume" else d[f]*future).to_numpy()
         splits[:,j]=sp.to_numpy()
         divs[:,j]=(d.get("Dividends",pd.Series(0,index=idx)).fillna(0)*future).to_numpy()
-    return idx,columns,fields,splits,divs,dict(screener_total=total,stockholm_symbols=len(names),downloaded=len(frames),failed=failed,reference_scope="current Yahoo Stockholm equity list; delisted missing")
+    return idx,columns,fields,splits,divs,dict(screener_total=total,stockholm_symbols=len(names),downloaded=len(frames),failed=failed,reference_scope="current Yahoo Stockholm equity list; delisted missing",pages=pages,pagination_error=pagination_error,first_day=idx[0],last_day=idx[-1],sessions=len(idx))
 
 def replay(data, rates, market, begin, end):
     idx,cols,fields,splits,divs,_=data
@@ -215,7 +223,7 @@ def main(root, output):
     for market,loader in [("US",lambda:us(root)),("SE",se)]:
         try:
             d=loader();sources[market]=d;out[market+"_coverage"]=d[-1]
-            print("RESEARCH_COVERAGE",market,json.dumps(d[-1]),flush=True)
+            print("RESEARCH_COVERAGE",market,json.dumps(d[-1],default=json_default),flush=True)
         except Exception as e:
             out[market+"_error"]=type(e).__name__+":"+str(e)[:140] if isinstance(e,ValueError) else type(e).__name__
             print("RESEARCH_INPUT_BLOCKED",market,type(e).__name__,flush=True)
@@ -233,8 +241,8 @@ def main(root, output):
             try: out[m]=replay(d,rates,m,begin,end)
             except Exception as e:out[m+"_replay_error"]=type(e).__name__+":"+str(e)[:140] if isinstance(e,ValueError) else type(e).__name__
     except Exception as e:out["replay_error"]=type(e).__name__
-    pathlib.Path(output).write_text(json.dumps(out,indent=2,allow_nan=False))
-    print("RESEARCH_AGGREGATE",json.dumps(out,allow_nan=False),flush=True)
+    pathlib.Path(output).write_text(json.dumps(out,indent=2,allow_nan=False,default=json_default))
+    print("RESEARCH_AGGREGATE",json.dumps(out,allow_nan=False,default=json_default),flush=True)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
