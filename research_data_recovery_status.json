@@ -314,23 +314,59 @@
     "dividends": "previous full request timed out; year-partitioned retrieval with private independent checkpoints"
   },
   "us_pit_profile_latest": {
-    "run": 48154326851,
+    "run": 48158922959,
     "status": "PARTIAL_PIT_ESTIMATES_NEVER_CERTIFIED_ELIGIBILITY",
-    "estimated_profiles": 62715,
-    "above_fallback_margin": 36269,
-    "vendor_cap_needed": 26446,
-    "no_fresh_prior_share_fact": 136616,
-    "ambiguous": 22259,
-    "removed_split_coverage_blockers": 46963
+    "estimated_profiles": 154749,
+    "above_fallback_margin": 90892,
+    "vendor_cap_needed": 63857,
+    "no_fresh_prior_share_fact": 49296,
+    "ambiguous": 10954
   },
   "sweden_production": {
-    "run": 48155833046,
+    "run": 48158834817,
     "market": "SE",
-    "journal": "momentum2-se-observed-snapshots",
+    "version": "momentumcloud-2.0-se-20261208",
     "initial_sek_per_model": 25000,
     "verified_reference_sek_stocks": 691,
-    "verified_trades": 0,
+    "provisional_same_day_quotes": 643,
+    "dated_identity_anchor_matched": 398,
+    "provisional_momentum_records": 397,
+    "provisional_eligible_estimates": 106,
+    "verified_paper_trades": 0,
     "status": "DATA_BLOCKED",
-    "note": "Independent production paper cohort; no change to US cohort. Current daily quotes and profile/action reconciliation pending."
+    "source_as_of": "2026-12-08",
+    "note": "Independent encrypted server journal delivered by immutable branch commit. No change to US cohort. Nasdaq official regulatory data timeout, genuine benchmark stale, daily raw/issuer/action panel not certified."
+  },
+  "us_dividends": {
+    "run": 48156614025,
+    "status": "AVAILABLE_DATED_PROVIDER_ROWS",
+    "count": 295055,
+    "missing_pay_date": 735,
+    "from": "2020-06-01",
+    "through": "2026-12-07",
+    "years_verified": 7,
+    "archive_run": 48158426369,
+    "archived_years": 7
+  },
+  "sec_companyfacts": {
+    "run": 48158211030,
+    "status": "AVAILABLE_AS_FILED_SHARE_FACTS",
+    "issuers": 9211,
+    "facts": 379947,
+    "parse_errors": 70
+  },
+  "swedish_monthly_reference": {
+    "run": 48157414498,
+    "attempted": 72,
+    "verified": 71,
+    "missing_publication": "2025-01-25",
+    "scope": "dated monthly snapshots, not daily history",
+    "durable": true
+  },
+  "durable_recovery": {
+    "initial_archive_run": 48157004621,
+    "initial_archives": 10,
+    "final_archive_run": 48158426369,
+    "additional_archives": 8
   }
 }
