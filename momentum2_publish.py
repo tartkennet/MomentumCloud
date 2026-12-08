@@ -81,6 +81,7 @@ def publish(folder,manifest):
             destination=journal/(record+".json")
             assert not destination.exists(),"IMMUTABLE_OBSERVATION_ALREADY_PUBLISHED"
             atomic_json(destination,dict(manifest=meta,status=report["status"],price_as_of=report.get("price_as_of"),
+                pending_paper_order_count=sum(len((a.get("pending") or {}).get("orders",[])) for a in state["accounts"].values()),
                 screening=report.get("screening"),verified_close=report.get("valuation_update",{}).get("verified_close"),
                 trades={m:[t["id"] for t in a["trades"]] for m,a in state["accounts"].items()}))
             atomic_json(work/"momentum2-state.enc.json",seal_report(state))

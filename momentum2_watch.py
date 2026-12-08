@@ -11,7 +11,7 @@ def overnight_target(now,cal):
     return day if 0<=(now-closed).total_seconds()<24*3600 else None
 
 
-def dispatch_due(now,cal,running,last_completed_at,complete,close_verified=False):
+def dispatch_due(now,cal,running,last_completed_at,complete,close_verified=False,has_pending=True):
     if running:return False
     if cal.get("regular_close"):
         since_close=(now-datetime.fromisoformat(cal["regular_close"])).total_seconds()
@@ -19,7 +19,7 @@ def dispatch_due(now,cal,running,last_completed_at,complete,close_verified=False
             return since_close>=900 and not close_verified and (
                 last_completed_at is None or (now-last_completed_at).total_seconds()>=600)
     if not complete:return True
-    if not cal['trading']:return False
+    if not cal['trading'] or not has_pending:return False
     return last_completed_at is None or (now-last_completed_at).total_seconds()>=300
 
 
@@ -47,6 +47,7 @@ def main():
         # Successful full screening is visible without decrypting financial records.
         complete=False
         close_verified=False
+        has_pending=True # conservative until first new-format proof
         try:
             branch='momentum2-observed-snapshots'
             meta=json.loads(gh('api','repos/'+repo+'/contents/momentum2-current-manifest.json?ref='+branch,'-H','Accept: application/vnd.github.raw+json'))
@@ -54,6 +55,7 @@ def main():
             proof=json.loads(gh('api','repos/'+repo+'/contents/momentum2-journal/'+record+'.json?ref='+branch,'-H','Accept: application/vnd.github.raw+json'))
             complete=bool(proof.get('screening',{}).get('complete') and proof.get('screening',{}).get('profile_coverage',0)>=.90)
             close_verified=bool(target and proof.get('verified_close')==target)
+            if isinstance(proof.get('pending_paper_order_count'),int):has_pending=proof['pending_paper_order_count']>0
         except (subprocess.CalledProcessError,KeyError,ValueError):pass
         if target and close_verified and not cal['trading'] and (
             cal['current_session']==target or now.astimezone(close_available(target).tzinfo).hour < 7
@@ -64,7 +66,7 @@ def main():
                 last is None or (now-last).total_seconds()>=600)
             options=['-f','valuation_only=true']
         elif cal['trading']:
-            due=dispatch_due(now,cal,running,last,complete)
+            due=dispatch_due(now,cal,running,last,complete,has_pending=has_pending)
             options=[]
         else:
             due=False
@@ -73,6 +75,10 @@ def main():
             gh('workflow','run','momentum2.yml','--ref','main','--repo',repo,*options)
             print('WATCH_DISPATCH',now.isoformat(),'complete',complete,'trading',cal['trading'],flush=True)
             time.sleep(60)
+        elif cal['trading'] and complete and not has_pending:
+            # No trading decision to execute. The regular closing run is scheduled separately.
+            print('WATCH_IDLE_NO_PENDING_PAPER_ORDER',now.isoformat(),flush=True)
+            return
         else:time.sleep(30)
 
 

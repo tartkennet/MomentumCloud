@@ -12,7 +12,9 @@ on:
     branches: [main, momentumcloud-2-20261201]
     paths: ['momentum2*.py','public/momentum2*','public/index.html','api/momentum2.js','tests/test_momentum2*.py','tests/momentum2.test.js','.github/workflows/momentum2.yml','docs/MOMENTUM2_PROTOCOL.md']
   schedule:
-    - cron: '7,27,47 0-22 * * 1-6'
+    # One routine closing valuation per US trading day; supervisor retries incomplete data
+    # or processes genuinely pending paper orders only. No routine intraday quote refresh.
+    - cron: '40 21 * * 1-5'
 permissions:
   contents: write
   actions: read
