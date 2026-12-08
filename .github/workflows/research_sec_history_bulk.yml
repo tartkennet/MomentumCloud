@@ -1,0 +1,32 @@
+name: Full-window SEC historical metadata recovery
+on:
+  workflow_dispatch:
+  push:
+    branches: [research-momentum-se-us-20261208]
+    paths: ['research_sec_history_bulk.py', '.github/workflows/research_sec_history_bulk.yml']
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install requests
+      - run: python research_sec_history_bulk.py
+      - name: Seal recovered data
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: python cache_momentum_inputs.py seal --cache-dir "$RUNNER_TEMP/sec-history-bulk" --sealed sec-history-bulk.sealed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-sec-history-bulk
+          path: |
+            research-sec-history-bulk-aggregate.json
+            sec-history-bulk.sealed
+          retention-days: 7
