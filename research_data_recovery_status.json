@@ -168,7 +168,7 @@
     "run": 48137659445,
     "status": "ALPACA_NOT_CONFIGURED",
     "docs": "https://docs.alpaca.markets/us/v1.4.2/docs/market-data-faq",
-    "scope": "Basic free account allows SIP queries at least 15 minutes old; no credentials in configured GitHub secret names, no quotes recovered"
+    "scope": "No configured credentials. Basic documentation describes SIP queries >=15 minutes old; paper-only docs say IEX, so actual feed entitlement must be verified with authenticated probe."
   },
   "se_public": {
     "run": 48138210031,
@@ -177,12 +177,76 @@
   },
   "sec_bulk": {
     "run": 48138016820,
-    "status": "IN_PROGRESS_LAST_CHECK",
-    "scope": "2020Q3 to 2026Q3 (25 quarters)"
+    "status": "PARTIAL_SOURCE_RECOVERY_NOT_DAILY_PROFILES",
+    "attempted_quarters": 25,
+    "verified_quarters": 25,
+    "unique_issuers": 10453,
+    "unique_share_issuers": 8861,
+    "submissions": 171859,
+    "share_facts": 604521,
+    "limitations": [
+      "Official facts are retained as filed with actual acceptance dates; do not use before filing",
+      "Issuer shares are not necessarily listing shares; multi-class cases require reconciliation",
+      "Daily market cap requires raw close and intervening splits; no historical screen certified by this alone"
+    ]
   },
   "se_full_quote": {
     "run": 48138557134,
-    "status": "IN_PROGRESS_LAST_CHECK",
-    "scope": "All historically mapped Swedish symbols; no raw data certified until independent checks"
+    "status": "PARTIAL_SOURCE_RECOVERY_NOT_RAW_REPLAY",
+    "mapped_isins": 946,
+    "historical_absent_isins": 404,
+    "symbols_attempted": 907,
+    "isin_symbol_pairs": 985,
+    "statuses": {
+      "UNAVAILABLE": 193,
+      "DATED_ANCHOR_MATCH": 548,
+      "UNVERIFIED_IDENTITY_OR_SPLIT_ADJUSTMENT": 244
+    },
+    "distinct_isins_with_matched_anchors": 548,
+    "distinct_historical_absent_isins_with_match": 6,
+    "downloaded_rows": 1095768,
+    "limits": [
+      "Historical Yahoo OHLC may be split-adjusted; anchor match is not proof of complete raw history",
+      "Missing delisted quotes not substituted or zero-filled",
+      "No historical strategy results or orders"
+    ]
+  },
+  "se_split": {
+    "run": 48139050101,
+    "status": "PARTIAL_RECONCILIATION_NO_CERTIFIED_RAW_PANEL",
+    "status_counts": {
+      "DIRECT_ANCHOR_MATCH": 548,
+      "UNRESOLVED": 186,
+      "SPLIT_RECONSTRUCTION_MATCH": 1
+    },
+    "new_distinct_split_reconciled_isins": 1,
+    "new_distinct_historical_absent_split_reconciled": 0,
+    "assumptions": [
+      "Subsequent split factors undo historical restatement to compare with as-traded Nasdaq prices. No future information enters model ranking.",
+      "Raw volume and dividend payment dates still not certified. No full replay."
+    ]
+  },
+  "us_early_universe": {
+    "run": 48138872314,
+    "status": "PARTIAL_REFERENCE_ONLY",
+    "snapshots": [
+      {
+        "date": "2020-12-01",
+        "records": 4727
+      },
+      {
+        "date": "2021-12-01",
+        "records": 5645
+      },
+      {
+        "date": "2022-12-01",
+        "records": 5750
+      }
+    ],
+    "scope": "Dated reference only; not daily coverage"
+  },
+  "us_pit_profile": {
+    "run": 48139635409,
+    "status": "IN_PROGRESS"
   }
 }
