@@ -79,7 +79,7 @@ def delta_day(day,base):
     try:
         q={'q':'*','fq':f'publication_date:[{day}T00:00:00Z TO {day}T23:59:59Z]','wt':'json','rows':1000}
         r=requests.get(API,params=q,timeout=(8,30));r.raise_for_status();body=r.json()['response']
-        docs=body['docs'];files=[x for x in docs if re.match(r'^DLTINS_E_',x.get('file_name',''),re.I)]
+        docs=body['docs'];files=[x for x in docs if re.match(r'^DLTINS_(?:E_)?[0-9]{8}_',x.get('file_name',''),re.I)]
         result['parts']=len(files)
         if len(docs)!=body['numFound'] or not files:return dict(result,status='DELTA_NOT_VERIFIED')
         names=[re.search(r'_(\d+)of(\d+)\.zip$',x['file_name'],re.I) for x in files]
