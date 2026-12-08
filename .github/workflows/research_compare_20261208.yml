@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install free research libraries
-        run: python -m pip install numpy pandas requests exchange-calendars yfinance
+        run: python -m pip install -r requirements.txt yfinance
       - name: Restore encrypted historical cache (read only)
         continue-on-error: true
         env:
