@@ -1,9 +1,9 @@
 'use strict';
-const fs = require('node:fs/promises');
 const crypto=require('node:crypto');
 const zlib=require('node:zlib');
-const path = require('node:path');
-const SOURCE = 'https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/momentum2-observed-snapshots/public/data/momentum2.enc.json';
+const ROOT = 'https://raw.githubusercontent.com/tartkennet/MomentumCloud/';
+const REF = 'https://api.github.com/repos/tartkennet/MomentumCloud/git/ref/heads/momentum2-observed-snapshots';
+const request=url=>fetch(url,{signal:AbortSignal.timeout(8000),headers:{'cache-control':'no-cache','user-agent':'MomentumCloud-owner-journal'}});
 const VERSION = 'momentumcloud-2.0-20261201';
 
 function decryptEnvelope(envelope,privateKey=process.env.MOMENTUM2_REPORT_PRIVATE_KEY){
@@ -35,13 +35,9 @@ function timing(data, now = Date.now()) {
   const attempts = [];
   for (let day = 0; day < 9; day++) {
     const date = new Date(now + day * 86400000);
-    if (date.getUTCDay() === 0) continue;
-    for (const hour of Array.from({length: 23}, (_, i) => i)) {
-      for (const minute of [7, 27, 47]) {
-        const d = new Date(date); d.setUTCHours(hour, minute, 0, 0);
-        if (+d > now) attempts.push(+d);
-      }
-    }
+    if ([0,6].includes(date.getUTCDay())) continue;
+    const d = new Date(date); d.setUTCHours(21,40,0,0);
+    if (+d > now) attempts.push(+d);
   }
   const scheduled = attempts.length ? new Date(Math.min(...attempts)).toISOString() : null;
   const nextValuation = data.valuation_update?.verified_close === c.expected_close
@@ -82,28 +78,26 @@ function publicReport(data, req) {
 module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
-  let data;
   try {
-    const response = await fetch(SOURCE + '?at=' + Date.now(), {
-      signal: AbortSignal.timeout(8000), headers: {'cache-control': 'no-cache'}
-    });
-    if (!response.ok) throw new Error('Source unavailable');
-    data = validate(decryptEnvelope(await response.json()));
-    data.delivery = {verified: true, source: 'append_only_server_journal'};
+    const head=await request(REF+'?at='+Date.now());
+    if(!head.ok)throw Error('CURRENT_REF_UNAVAILABLE');
+    const sha=(await head.json())?.object?.sha;
+    if(!/^[a-f0-9]{40}$/.test(sha||''))throw Error('INVALID_CURRENT_REF');
+    const [response,manifest]=await Promise.all([
+      request(ROOT+sha+'/public/data/momentum2.enc.json'),
+      request(ROOT+sha+'/momentum2-current-manifest.json')
+    ]);
+    if(!response.ok||!manifest.ok)throw Error('SOURCE_UNAVAILABLE');
+    const data=validate(decryptEnvelope(await response.json())),m=await manifest.json(),j=data.journal_evidence;
+    if(!j||String(j.run)!==String(m.run)||String(j.attempt)!==String(m.attempt)||j.source_commit!==m.source_commit||j.record!==String(m.run)+'-'+String(m.attempt))throw Error('JOURNAL_MANIFEST_MISMATCH');
+    data.delivery = {verified: true, source: 'append_only_server_journal',commit:sha};
     data.operations = timing(data);
     if (data.operations.delayed) data.errors = [...(data.errors || []), 'SCHEDULED_COLLECTION_OVERDUE'];
     return res.status(200).json(publicReport(data, req));
   } catch {
-    try {
-      data = validate(JSON.parse(await fs.readFile(path.join(process.cwd(), 'public/data/momentum2.json'), 'utf8')));
-    } catch {
-      return res.status(503).json({version: VERSION, mode: 'PAPER_ONLY', live_approved: false, broker_orders_enabled: false,
-        accounts: {}, top50: {}, status: 'DELIVERY_BLOCKED', errors: ['JOURNAL_DELIVERY_UNAVAILABLE']});
-    }
-    data.delivery = {verified: false, source: 'dated_initial_cohort'};
-    data.operations = timing(data);
-    data.errors = [...(data.errors || []), 'CURRENT_JOURNAL_UNAVAILABLE'];
-    return res.status(503).json(publicReport(data, req));
+    // The local initial-cohort picture is never an accepted journal or balance.
+    return res.status(503).json({version: VERSION, mode: 'PAPER_ONLY', live_approved: false, broker_orders_enabled: false,
+      delivery:{verified:false,source:'unavailable'},accounts:{},top50:{},status:'DELIVERY_BLOCKED',errors:['CURRENT_JOURNAL_UNAVAILABLE']});
   }
 };
 module.exports.validate = validate;
