@@ -247,6 +247,22 @@
   },
   "us_pit_profile": {
     "run": 48139635409,
+    "status": "PARTIAL_PIT_ESTIMATES_NEVER_CERTIFIED_ELIGIBILITY",
+    "reference_raw_intersections": 47,
+    "instrument_date_observations": 246707,
+    "estimated_profiles": 15752,
+    "above_margin": 9477,
+    "near_or_below_margin": 6275,
+    "missing_old_split_coverage": 46963,
+    "missing_fresh_prior_share_fact": 136616,
+    "ambiguous_share_fact": 22259,
+    "split_coverage": {
+      "start": "2025-10-17",
+      "through": "2026-12-08"
+    }
+  },
+  "us_actions_recovery": {
+    "commit": "ccccf45ae31556330811e659321c85851be35df0",
     "status": "IN_PROGRESS"
   }
 }
