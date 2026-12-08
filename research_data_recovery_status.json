@@ -147,5 +147,42 @@
     "Match ESMA ISIN and Nasdaq monthly rows to historical quotes, include instruments no longer trading",
     "Investigate no-cost legitimate sources for missing daily raw and delisted data; never relabel adjusted quotes or use guessed fills",
     "Keep data blocked if required input remains unavailable"
-  ]
+  ],
+  "se_identity": {
+    "run": 48137779748,
+    "status": "PARTIAL_IDENTITY_AND_PRICE_RECOVERY",
+    "historical_isins": 1090,
+    "old_absent_latest": 404,
+    "exchange_mapped": 946,
+    "historical_absent_mapped": 244,
+    "mapped_observations": 7886,
+    "sample_attempts": 24,
+    "absent_sample_summary": {
+      "UNAVAILABLE": 16,
+      "IDENTITY_PRICE_ANCHOR_MATCH": 2,
+      "UNVERIFIED_PRICE_IDENTITY_OR_ADJUSTMENT": 2
+    },
+    "scope": "Quote anchors checked across historical identifiers; raw split-adjustment and completeness not yet proven"
+  },
+  "alpaca": {
+    "run": 48137659445,
+    "status": "ALPACA_NOT_CONFIGURED",
+    "docs": "https://docs.alpaca.markets/us/v1.4.2/docs/market-data-faq",
+    "scope": "Basic free account allows SIP queries at least 15 minutes old; no credentials in configured GitHub secret names, no quotes recovered"
+  },
+  "se_public": {
+    "run": 48138210031,
+    "prices": "4/4 HTTP 403 (Investing public pages runner access)",
+    "actions": "2/2 HTTP 200 official Skatteverket historical corporate event rows, 6 rows"
+  },
+  "sec_bulk": {
+    "run": 48138016820,
+    "status": "IN_PROGRESS_LAST_CHECK",
+    "scope": "2020Q3 to 2026Q3 (25 quarters)"
+  },
+  "se_full_quote": {
+    "run": 48138557134,
+    "status": "IN_PROGRESS_LAST_CHECK",
+    "scope": "All historically mapped Swedish symbols; no raw data certified until independent checks"
+  }
 }
