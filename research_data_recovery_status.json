@@ -262,8 +262,16 @@
     }
   },
   "us_actions_recovery": {
-    "run": 48140080786,
-    "status": "IN_PROGRESS"
+    "original_run": 48140080786,
+    "original_status": "CANCELLED_DURING_DIVIDENDS_TIMEOUT_NO_ARTIFACT",
+    "run": 48154134869,
+    "artifact": 16212530774,
+    "status": "SPLITS_RECOVERED",
+    "splits": 8270,
+    "from": "2020-06-01",
+    "to": "2026-12-07",
+    "dividends": "PENDING_BOUNDED_DATE_CHUNKS",
+    "profile_rerun_commit": "a583e41eba490a85f733d0e8e1705187c4e1bd93"
   },
   "saved_archive_audit": {
     "status": "ADJUSTED_ARCHIVE_RECOVERED_RAW_RECONSTRUCTION_AUDIT",
