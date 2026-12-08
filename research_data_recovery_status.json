@@ -262,7 +262,40 @@
     }
   },
   "us_actions_recovery": {
-    "commit": "ccccf45ae31556330811e659321c85851be35df0",
+    "run": 48140080786,
     "status": "IN_PROGRESS"
+  },
+  "saved_archive_audit": {
+    "status": "ADJUSTED_ARCHIVE_RECOVERED_RAW_RECONSTRUCTION_AUDIT",
+    "archive_sha256": "638589917ba5a37c0c69bdd0e057b4fb873618981c286bde3d88488135313ee2",
+    "dates": 1230,
+    "first": "2021-11-08",
+    "last": "2026-10-02",
+    "adjusted_through": "2026-10-06",
+    "raw_overlap_days": 921,
+    "comparison": {
+      "compared": 4822725,
+      "price_match": 4814093,
+      "volume_match": 4811258,
+      "split_affected": 585192,
+      "price_mismatch": 8632,
+      "volume_mismatch": 11467,
+      "no_raw_comparator": 478
+    },
+    "split_records": 6431,
+    "split_first": "2021-11-08",
+    "split_last": "2026-10-02",
+    "reference_days": 43,
+    "reference_first": "2023-02-28",
+    "reference_last": "2026-08-31",
+    "early_days_before_raw": 287,
+    "limitations": [
+      "Archived bars adjusted through 2026-10-06, inverse split factors compare against as-traded raw; any unmatched bar is unverified.",
+      "5 years of prices does not give 5 years of results after required 280-session warmup.",
+      "Reference snapshots not full daily coverage. No backtest certified."
+    ],
+    "archive": "MomentumCloud_research_inputs_20261020.zip",
+    "core_archive": "MomentumCloud_Core_data_20261028.zip",
+    "scope": "Private local archive; do not publish raw data. Recovered adjusted—not raw—287 earlier sessions. Match tolerance 0.005 USD or 0.001% and volume 1 share or 0.0001%. No new certification of unobserved raw dates."
   }
 }
