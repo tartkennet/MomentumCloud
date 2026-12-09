@@ -70,6 +70,9 @@ def main():
         except (subprocess.CalledProcessError,KeyError,ValueError):pass
         available=[d for d in cal["sessions"] if now>=close_available(d)]
         missing_close=bool(available and (not verified_day or verified_day<available[-1]))
+        if target and not missing_close and now<close_available(target) and not cal['trading']:
+            print('WATCH_WAITING_FOR_DAILY_SOURCE',target,flush=True)
+            return
         if target and close_verified and not cal['trading'] and (
             cal['current_session']==target or now.astimezone(close_available(target).tzinfo).hour < 7
         ):

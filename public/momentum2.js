@@ -137,7 +137,7 @@ function render(){
   const a=data.accounts?.A||{},s=a.statistics||{},c=data.screening||{};
   const marks=data.valuation_update||{};
   const provisional=data.provisional_close?.price_as_of===marks.target_close?data.provisional_close:null;
-  const provisionalReady=provisional?.status==='PROVISIONAL_CLOSE'&&marks.status!=='CLOSE_VERIFIED';
+  const provisionalReady=['PROVISIONAL_CLOSE','PROVISIONAL_CLOSE_PARTIAL'].includes(provisional?.status)&&marks.status!=='CLOSE_VERIFIED';
   $('status').textContent=data.delivery?.verified?(marks.status==='CLOSE_VERIFIED'?'VÄRDERING · STÄNGNING VERIFIERAD':
     provisionalReady?'PRELIMINÄR STÄNGNING · EJ BOKFÖRD':marks.status==='CLOSE_PENDING'?'VÄRDERING · INVÄNTAR STÄNGNINGSKURSER':'PAPERPORTFÖLJ'):'VERIFIERAD JOURNAL SAKNAS';
   $('freshness').textContent=marks.status==='CLOSE_VERIFIED'
@@ -147,7 +147,7 @@ function render(){
     ? 'verifierad '+data.price_as_of : 'inväntar kompletta data för '+(data.expected_price_as_of||'senaste handelsdagen'))+
     (marks.close_error?' · Kurshämtningen försöker igen.':'');
   $('primary-metrics').innerHTML=cards([['Verifierat portföljvärde',kr(a.nav_sek)],['Sedan start (verifierat)',pct(s.total_return_pct)],['Dagsavkastning '+(marks.verified_close||'ej verifierad'),kr(s.daily_change_sek)+' · '+pct(s.daily_return_pct)],['Kassa',kr(a.cash_sek)]]);
-  if(provisionalReady){const v=provisional.accounts.A;$('primary-metrics').innerHTML+=cards([['Preliminärt värde '+provisional.price_as_of,kr(v.nav_sek)],['Preliminär dagsförändring',kr(v.daily_change_sek)+' · '+pct(v.daily_return_pct)]]);}
+  if(provisionalReady&&provisional.accounts?.A){const v=provisional.accounts.A;$('primary-metrics').innerHTML+=cards([['Preliminärt värde '+provisional.price_as_of,kr(v.nav_sek)],['Preliminär dagsförändring',kr(v.daily_change_sek)+' · '+pct(v.daily_return_pct)]]);}
   $('invested').textContent=(a.positions?.length||0)+' av 10 innehav · kassa '+pct(a.cash_pct);
   const delayed=p=>p.price_delayed||(
     p.price_source&&p.price_source!=='Massive daily close'&&Date.now()-Date.parse(p.price_as_of)>900000);
@@ -162,7 +162,7 @@ function render(){
     (Number.isFinite(c.unresolved_inputs)?' · '+c.unresolved_inputs+' poster har olösta datakrav. Verifierade bolagsprofiler '+number(c.profile_resolved,0)+' av '+number(c.profile_candidates,0)+'.':'');
   $('model-cards').innerHTML=Object.entries(data.accounts||{}).map(([m,v])=>'<article class="card"><p class="eyebrow">MODELL '+esc(m)+'</p><h2>'+esc(v.name)+'</h2><dl>'+
     fact('Portföljvärde',kr(v.nav_sek))+fact('Totalavkastning',pct(v.statistics?.total_return_pct))+fact('Kontantandel',pct(v.cash_pct))+
-    fact('Verifierad dagsförändring '+(marks.verified_close||''),kr(v.statistics?.daily_change_sek)+' · '+pct(v.statistics?.daily_return_pct))+(provisionalReady?fact('Preliminärt värde '+provisional.price_as_of,kr(provisional.accounts[m].nav_sek))+fact('Preliminär dagsförändring',kr(provisional.accounts[m].daily_change_sek)+' · '+pct(provisional.accounts[m].daily_return_pct)):'')+
+    fact('Verifierad dagsförändring '+(marks.verified_close||''),kr(v.statistics?.daily_change_sek)+' · '+pct(v.statistics?.daily_return_pct))+(provisionalReady&&provisional.accounts?.[m]?fact('Preliminärt värde '+provisional.price_as_of,kr(provisional.accounts[m].nav_sek))+fact('Preliminär dagsförändring',kr(provisional.accounts[m].daily_change_sek)+' · '+pct(provisional.accounts[m].daily_return_pct)):'')+
     fact('Marknadsregim',v.exposure_target===1?'RISK ON':'RISK OFF · gradvis exponering')+fact('Målexponering',pct(v.exposure_target*100))+fact('Bokförda köp och sälj',String(v.trades?.length||0))+
     '</dl><details><summary>Innehav</summary>'+positions(v)+'</details></article>').join('');
   $('benchmarks').innerHTML=Object.entries(data.benchmarks||{}).map(([name,b])=>'<p><strong>'+esc(name)+'</strong> · '+esc(b.status)+(b.reason?' · '+esc(b.reason):'')+'</p>').join('');

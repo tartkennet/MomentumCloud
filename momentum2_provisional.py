@@ -23,8 +23,15 @@ def source_quotes(market,holdings,day,closed,now):
     quotes={};errors={}
     for t,s in symbols.items():
         try:
-            f=frame[s] if isinstance(frame.columns,pd.MultiIndex) else frame
-            f=f.dropna(subset=['Close']);latest=f.iloc[-1];stamp=f.index[-1].strftime('%Y-%m-%d')
+            try:
+                f=frame[s] if isinstance(frame.columns,pd.MultiIndex) else frame
+                f=f.dropna(subset=['Close'])
+                if f.empty or f.index[-1].strftime('%Y-%m-%d')!=day:raise ValueError('missing batch row')
+            except (KeyError,IndexError,ValueError,TypeError):
+                # Recover an individual missing row without re-fetching the complete batch.
+                try:f=yf.Ticker(s).history(start=day,end=end,auto_adjust=False,actions=False,timeout=12).dropna(subset=['Close'])
+                except Exception:raise DataBlocked('YAHOO_INDIVIDUAL_DAILY_SOURCE_UNAVAILABLE') from None
+            latest=f.iloc[-1];stamp=f.index[-1].strftime('%Y-%m-%d')
             q=market.client.finnhub.get('/quote',{'symbol':t})
             quotes[t]=matched_regular_close(t,q,float(latest['Close']),stamp,day,closed,now)
         except (KeyError,IndexError,ValueError,TypeError,DataBlocked) as e:errors[t]=str(e) if isinstance(e,DataBlocked) else 'YAHOO_DAILY_ROW_UNAVAILABLE'
@@ -46,12 +53,15 @@ def provisional_close(market,state,cache,now):
             for a in candidate['accounts'].values():apply_events(a,market,fx,closed)
         quotes,errors=source_quotes(market,holdings,day,closed,now)
         result.update(covered=len(quotes),errors=errors,quotes=quotes,fx={k:v for k,v in fx.items() if k!='rates'})
-        if len(quotes)!=len(holdings):return dict(result,reason='TWO_SOURCE_COVERAGE_INCOMPLETE')
+        result['model_coverage']={}
         previous=market.cal['sessions'][-2];prices={t:q['price'] for t,q in quotes.items()}
         for model,a in candidate['accounts'].items():
-            if any(t['session']>day for t in a['trades']):raise DataBlocked('AFTER_MARK_TRADES')
+            missing=sorted(set(a['holdings'])-set(quotes))
+            result['model_coverage'][model]=dict(expected=len(a['holdings']),covered=len(a['holdings'])-len(missing),missing=missing)
+            if missing or any(t['session']>day for t in a['trades']):continue
             v=value(a,prices,fx['usdsek']);prior=next((x['nav_sek'] for x in reversed(a['equity']) if x['date']==previous),None)
             result['accounts'][model]=dict(**v,daily_change_sek=v['nav_sek']-prior if prior else None,daily_return_pct=100*(v['nav_sek']/prior-1) if prior else None,total_return_pct=100*(v['nav_sek']/INITIAL_SEK-1))
-        return dict(result,status='PROVISIONAL_CLOSE',reason='Two source agreement; authoritative grouped daily data not yet published')
+        if len(result['accounts'])==len(candidate['accounts']):return dict(result,status='PROVISIONAL_CLOSE',reason='Two source agreement; authoritative grouped daily data not yet published')
+        return dict(result,status='PROVISIONAL_CLOSE_PARTIAL' if result['accounts'] else 'PROVISIONAL_CLOSE_BLOCKED',reason='TWO_SOURCE_COVERAGE_INCOMPLETE')
     except DataBlocked as e:return dict(result,reason=str(e),accounts={})
     except (ValueError,TypeError,KeyError) as e:return dict(result,reason=type(e).__name__,accounts={})

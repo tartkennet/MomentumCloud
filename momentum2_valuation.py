@@ -71,6 +71,15 @@ def refresh(report, state, market, fx, prior, requested_day=None):
         report["valuation_update"]["verified_close"] = day
     elif previous.get("verified_close"):
         report["valuation_update"]["verified_close"] = previous["verified_close"]
+    # A screening-only run must not discard the same-day read-only valuation.
+    preliminary=prior.get("provisional_close",{})
+    if phase!="CLOSE_VERIFIED" and preliminary.get("price_as_of")==day and preliminary.get("accounts"):
+        if all({p["ticker"]:p["quantity"] for p in prior.get("accounts",{}).get(m,{}).get("positions",[])}==
+               {t:h["quantity"] for t,h in a["holdings"].items()} and
+               prior.get("accounts",{}).get(m,{}).get("cash_sek")==a["cash_sek"] and
+               not any(t["recorded_at"]>preliminary.get("observed_at","") for t in a["trades"])
+               for m,a in state["accounts"].items()):
+            report["provisional_close"]=copy.deepcopy(preliminary)
     for model, account in state["accounts"].items():
         display = report["accounts"][model]
         names = account["holdings"]
