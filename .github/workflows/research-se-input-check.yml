@@ -21,7 +21,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download momentum2-paper-inputs-v1 -p 'sweden_quotes_2026-12-08_48179831920.sealed' -p 'sweden_journal_48179831920_1.sealed' --dir "$RUNNER_TEMP"
+          gh api -H 'Accept: application/octet-stream' repos/tartkennet/MomentumCloud/releases/assets/852654905 > "$RUNNER_TEMP/sweden_quotes_2026-12-08_48179831920.sealed"
+          gh api -H 'Accept: application/octet-stream' repos/tartkennet/MomentumCloud/releases/assets/852654969 > "$RUNNER_TEMP/sweden_journal_48179831920_1.sealed"
       - name: Audit one observation
         env:
           POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
