@@ -24,23 +24,7 @@ def public_links(html):
     return [unescape(h) for h in re.findall(r'href="([^"]+)"',html)]
 
 
-def polar_ref():
-    html = render("https://spotlightstockmarket.se/en/companies/irtrade?InstrumentId=XSAT0000303561")
-    for href in public_links(html):
-        query = parse_qs(urlparse(href).query)
-        if "search-share-prices" in href and "companyAndMdaInsRefs" in query:
-            return query["companyAndMdaInsRefs"][0]
-    # Published form includes historical companies in the list of available options.
-    listing = render(PAGE)
-    options = re.findall(r'<option[^>]*value="(\d+)"[^>]*>\s*PolarCool AB\s*</option>',listing,re.I)
-    if len(set(options)) != 1:
-        raise ValueError("PUBLIC_HISTORY_ID_UNRESOLVED")
-    return options[0]
-
-
 def sample(ref,ticker,start,end):
-    if ref is None:
-        ref = polar_ref()
     day = date.fromisoformat(start)
     stop = date.fromisoformat(end)
     # The selected intervals contain no Swedish full-day weekday exchange holidays.
@@ -78,6 +62,8 @@ def sample(ref,ticker,start,end):
 def interface(url):
     html=render(url)
     links=[urljoin(url,h) for h in public_links(html)]
+    excerpts=[line.strip()[:330] for line in html.splitlines() if any(x in line.lower() for x in ("post-trade", "2026-12-08", 'type="date"', "download", ".csv"))]
+    print("interface_markup",json.dumps(excerpts[-14:]),flush=True)
     files=[h for h in links if re.search(r'\.csv(?:\.gz|\.zip)?(?:$|\?)|\.zip(?:$|\?)',h,re.I) and urlparse(h).hostname==urlparse(url).hostname]
     print("interface",json.dumps(dict(host=urlparse(url).hostname,csv_or_zip_links=len(set(files)),example=files[:1],
                                       download_buttons=len(re.findall(r'download=',html,re.I)))),flush=True)
@@ -90,7 +76,7 @@ def interface(url):
 
 if __name__=="__main__":
     for ref,ticker,start,end in [("9100","APRTEC","2026-11-02","2026-12-08"),("9112","SVEA","2026-11-02","2026-12-08"),
-                                  ("1580","MODI","2025-09-15","2025-10-03"),(None,"POLAR","2026-09-28","2026-10-19")]:
+                                  ("1580","MODI","2025-09-15","2025-10-03"),("8961","POLAR","2026-09-28","2026-10-19")]:
         try: print(ticker,json.dumps(sample(ref,ticker,start,end)),flush=True)
         except Exception as exc: print(ticker,type(exc).__name__,str(exc)[:130],flush=True)
     for url in ["https://spotlightstockmarket.com/market-overview/aktier/foerdroejd-marknadsdata/","https://tradereports.nasdaq.com/shares/trade-reports/post-trade"]:
