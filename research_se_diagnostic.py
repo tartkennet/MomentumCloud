@@ -52,7 +52,7 @@ for isin, rs in group.items():
     for d,row in f.iterrows():
         bars[d][t]=[float(row.Open),float(row.Close),float(row.Volume),float(row.High),float(row.Low)]
         if rat[d]!=1:splits.append(dict(ticker=t,execution_date=d,split_to=float(rat[d]),split_from=1.))
-        div=row.get('Dividends',0)
+        div=float(row.get('Dividends',0))
         if e.valid(div):dividends.append(dict(ticker=t,ex_dividend_date=d,cash_amount=float(div*factor[d]),currency='USD',pay_date=None))
 print('SE_SAMPLE',len(anchors),dict(rejects),flush=True)
 e.require(len(anchors)>=30,'DIAGNOSTIC_SAMPLE_TOO_SMALL')
@@ -114,24 +114,32 @@ loop=e.production_loop();counts=[];reason_counts=Counter()
 with e.historical_units('SE',start,cal) as base:
     state=portfolio.initialize(datetime.fromisoformat(start).replace(tzinfo=timezone.utc))
     for d in days[dayindex[start]:]:
-        prev=days[dayindex[d]-1];now=ex.session_open(d).to_pydatetime()-timedelta(minutes=1)
-        market=Market(prev,now);f,rate=fx(prev)
+        prev=days[dayindex[d]-1];opened=ex.session_open(d).to_pydatetime()
+        now=ex.session_close(d).to_pydatetime()+timedelta(minutes=20)
+        market=Market(d,now);f,rate=fx(d)
+        # Match Swedish close-only adapter: application sees a prior committed
+        # proposal and today's observed regular-session opening proxy at close.
         for k in ('min_price','min_adv20','min_market_cap'):strategy.RULES[k]=base[k]*rate
+        for account in state['accounts'].values():
+            proposal=account.get("pending")
+            portfolio.apply_events(account,market,f,now)
+            if proposal and proposal["signal_date"]==prev and datetime.fromisoformat(proposal["created_at"])<opened:
+                market.cal=dict(cal(now),trading=True)
+                def quote_fn(client,ticker,when,committed,calendar):
+                    b=bars[d].get(ticker)
+                    if not b or not e.valid(b[0]):raise data.DataBlocked('HISTORICAL_OPEN_MISSING')
+                    e.require(datetime.fromisoformat(committed)<opened,'LOOKAHEAD')
+                    return dict(price=b[0],as_of=opened.isoformat(),source='RECONSTRUCTED_YAHOO_OPEN_SIMULATION',mode='OPEN_PROXY',delay_seconds=int((now-opened).total_seconds()))
+                portfolio.execute(account,market,f,now,quote_fn=quote_fn)
+                market.cal=cal(now)
         with contextlib.redirect_stdout(io.StringIO()):
             rows,excluded,coverage,benchmark=live.screen(market)
-        e.require(len(benchmark)>=252,'REGIME_WARMUP_MISSING:'+prev)
+        e.require(len(benchmark)>=252,'REGIME_WARMUP_MISSING:'+d)
         counts.append([market.reference_count,coverage['total'],coverage['qualified'],coverage['unresolved_inputs']]);reason_counts.update(coverage['reasons'])
         rankings={m:strategy.rank(rows,m) for m in strategy.WEIGHTS}
-        prices={t:b[1] for t,b in bars[prev].items()}
-        ns=dict(vars(live),state=state,benchmark=benchmark,ranked_lookup={r['ticker']:r for r in rows},prices=prices,fx=f,now=now,market=market,rankings=rankings,data_ready=True,date=d)
+        prices={t:b[1] for t,b in bars[d].items()}
+        ns=dict(vars(live),state=state,benchmark=benchmark,ranked_lookup={r['ticker']:r for r in rows},prices=prices,fx=f,now=now,market=market,rankings=rankings,data_ready=True,date=d,execute=lambda *_args:None)
         exec(loop,ns)
-        opened=ex.session_open(d).to_pydatetime();market.cal=cal(opened)
-        def quote_fn(client,ticker,now,committed,cal):
-            b=bars[d].get(ticker)
-            if not b or not e.valid(b[0]):raise data.DataBlocked('HISTORICAL_OPEN_MISSING')
-            e.require(datetime.fromisoformat(committed)<now,'LOOKAHEAD')
-            return dict(price=b[0],as_of=now.isoformat(),source='RECONSTRUCTED_YAHOO_OPEN_SIMULATION',mode='OPEN_PROXY',delay_seconds=0)
-        for account in state['accounts'].values():portfolio.execute(account,market,f,opened,quote_fn=quote_fn)
         if len(counts)%100==0:print('SE_DIAGNOSTIC_PROGRESS',d,len(counts),counts[-1],flush=True)
     now=ex.session_close(end).to_pydatetime()+timedelta(minutes=15);lastfx,_=fx(end)
     results={}
@@ -148,6 +156,6 @@ with e.historical_units('SE',start,cal) as base:
         e.require(math.isclose(cash,a['cash_sek'],abs_tol=1e-5),'CASH_RECONCILIATION')
         e.require(set(t for t,q in qty.items() if q>1e-8)==set(a['holdings']) and all(math.isclose(qty[t],h['quantity']) for t,h in a['holdings'].items()),'HOLDING_RECONCILIATION')
         results[m]=dict(stats=portfolio.statistics_for(a),trades=len(a['trades']),holdings=len(a['holdings']),cash_sek=a['cash_sek'],nav_sek=a['equity'][-1]['nav_sek'],unpaid_dividend_claims_sek=sum(x['amount_usd'] for x in a['receivables']))
-report=dict(status='PARTIAL_SAMPLE_REPLAY_NOT_VERIFIED_FULL_MARKET',market='SE',from_day=start,to_day=end,models=results,screen_sessions=len(counts),sample_isins=len(anchors),exclusion_counts=dict(rejects),reference_range=[min(x[0] for x in counts),max(x[0] for x in counts)],sample_range=[min(x[1] for x in counts),max(x[1] for x in counts)],qualified_range=[min(x[2] for x in counts),max(x[2] for x in counts)],screen_exclusion_events=dict(reason_counts),omxsgi_return_pct=100*(index[end]/index[days[dayindex[start]-1]]-1),source_hashes=e.provenance(),production_mutated=False,broker_orders_enabled=False,limitations=['Survivorship and coverage bias: continuous anchored histories through end date selected; delistings and gaps excluded','Annual observed regulatory references; incomplete intra-year changes','Dated share-count listing cap estimates; 30-day assumed publication lag, 120-day maximum age','Yahoo reconstruction checked at available anchors, not independently verified daily opens','Dividend payment dates unavailable: claims valued but not reinvested','ECB previous available fix for thresholds only; all account cash SEK','Not a verified five-year full-market replay or live paper orders'])
+report=dict(status='PARTIAL_SAMPLE_REPLAY_NOT_VERIFIED_FULL_MARKET',market='SE',from_day=start,to_day=end,models=results,screen_sessions=len(counts),sample_isins=len(anchors),exclusion_counts=dict(rejects),reference_range=[min(x[0] for x in counts),max(x[0] for x in counts)],sample_range=[min(x[1] for x in counts),max(x[1] for x in counts)],qualified_range=[min(x[2] for x in counts),max(x[2] for x in counts)],screen_exclusion_events=dict(reason_counts),omxsgi_return_pct=100*(index[end]/index[start]-1),source_hashes=e.provenance(),production_mutated=False,broker_orders_enabled=False,limitations=['Survivorship and coverage bias: continuous anchored histories through end date selected; delistings and gaps excluded','Annual observed regulatory references; incomplete intra-year changes','Dated share-count listing cap estimates; 30-day assumed publication lag, 120-day maximum age','Yahoo reconstruction checked at available anchors, not independently verified daily opens','Dividend payment dates unavailable: claims valued but not reinvested','ECB previous available fix for thresholds only; all account cash SEK','Not a verified five-year full-market replay or live paper orders'])
 Path('research-se-diagnostic-result.json').write_text(json.dumps(report,indent=2,allow_nan=False))
 print('SE_DIAGNOSTIC_RESULT',json.dumps(report,allow_nan=False),flush=True)
