@@ -1,6 +1,11 @@
 name: Sweden independent daily paper books
 on:
   workflow_dispatch:
+    inputs:
+      audit_only:
+        description: Audit archived Swedish quotes for 2026-12-08
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['sweden_*.py','.github/workflows/sweden-paper.yml']
@@ -10,10 +15,11 @@ permissions:
   contents: write
   actions: read
 concurrency:
-  group: sweden-independent-paper
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_only && 'sweden-input-audit' || 'sweden-independent-paper' }}
   cancel-in-progress: false
 jobs:
   sweden:
+    if: github.event_name != 'workflow_dispatch' || !inputs.audit_only
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -33,3 +39,38 @@ jobs:
       - run: python sweden_sources.py
       - run: python sweden_quotes.py
       - run: python sweden_paper.py
+
+  audit:
+    if: github.event_name == 'workflow_dispatch' && inputs.audit_only && github.ref == 'refs/heads/main' && github.repository == 'tartkennet/MomentumCloud'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'exchange-calendars==4.11.3'
+      - name: Read the frozen quote archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          mkdir "$RUNNER_TEMP/se-audit"
+          gh api --method GET -H 'Accept: application/octet-stream' repos/tartkennet/MomentumCloud/releases/assets/852654905 > "$RUNNER_TEMP/se-audit/quotes.sealed"
+          cd "$RUNNER_TEMP/se-audit"
+          echo 'e048ad1e39b3cadcc3378c91c6cc4fdc0179b74a365aacb35b98f497a26a89c0  quotes.sealed' | sha256sum --check --status
+      - name: Open authenticated archive in runner temporary storage
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: |
+          umask 077
+          python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/se-audit/quotes" --sealed "$RUNNER_TEMP/se-audit/quotes.sealed" >/dev/null 2>&1
+      - name: Count quote coverage
+        run: python research/sweden_quote_coverage.py "$RUNNER_TEMP/se-audit/quotes" 2026-12-08
+      - name: Remove temporary audit files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/se-audit"
