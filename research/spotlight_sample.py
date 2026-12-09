@@ -2,6 +2,8 @@
 import csv
 import io
 import json
+import subprocess
+import tempfile
 from html.parser import HTMLParser
 from urllib.parse import urlencode
 from urllib.request import urlopen
@@ -52,7 +54,17 @@ def spotlight(adjusted, result_type):
     query = urlencode(dict(companyAndMdaInsRefs="9100", endDate="11/9/2026", isAdjusted=adjusted,
                            resultType=result_type, startDate="10/9/2026" if result_type == 0 else "11/9/2026"))
     parser = TableRows()
-    parser.feed(get(PAGE + "?" + query))
+    url = PAGE + "?" + query
+    parser.feed(get(url))
+    if not parser.rows:
+        # The public page can render its controls and results after JavaScript loads.
+        with tempfile.TemporaryDirectory() as profile:
+            rendered = subprocess.run(
+                ["google-chrome", "--headless", "--disable-gpu", "--user-data-dir=" + profile,
+                 "--virtual-time-budget=14000", "--dump-dom", url],
+                capture_output=True, timeout=40, check=True)
+        parser = TableRows()
+        parser.feed(rendered.stdout.decode("utf-8"))
     headers = [r for r in parser.rows if any("date" in c.lower() or "time" in c.lower() for c in r)]
     matches = [r for r in parser.rows if "APRTEC" in r and any(DAY in c for c in r)]
     return dict(requested_adjusted=adjusted, result_type=result_type, controls=parser.controls,
@@ -72,6 +84,6 @@ if __name__ == "__main__":
     for label, func in (("fred",fred),("adjusted",lambda:spotlight("True",0)),("raw",lambda:spotlight("False",0)),("trades",lambda:spotlight("False",1))):
         try:
             result = func()
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             result = dict(error=type(exc).__name__,http=getattr(exc,"code",None))
         print(label,json.dumps(result,ensure_ascii=True),flush=True)
