@@ -4,6 +4,8 @@ import io
 import json
 import subprocess
 import tempfile
+from decimal import Decimal
+from datetime import time
 from html.parser import HTMLParser
 from urllib.parse import urlencode
 from urllib.request import urlopen
@@ -67,9 +69,26 @@ def spotlight(adjusted, result_type):
         parser.feed(rendered.stdout.decode("utf-8"))
     headers = [r for r in parser.rows if any("date" in c.lower() or "time" in c.lower() for c in r)]
     matches = [r for r in parser.rows if "APRTEC" in r and any(DAY in c for c in r)]
-    return dict(requested_adjusted=adjusted, result_type=result_type, controls=parser.controls,
-                headers=headers[:3], matching_rows=len(matches), sample=matches[:1],
-                verified_raw=False)
+    selected = {name:value for name,value,checked in parser.controls if checked}
+    if selected != {"isAdjusted":adjusted,"resultType":str(result_type)}:
+        raise ValueError("Requested controls did not match response")
+    result = dict(selected=selected, headers=headers[:3], matching_rows=len(matches), verified_open=False)
+    def number(cell):
+        return Decimal(cell.replace(" ", "").replace(",", "."))
+    if result_type == 0 and len(matches) == 1:
+        result["daily_row"] = matches[0]
+    if result_type == 1 and matches:
+        expected = ["Short name","Date","Time","Close","Turnover","Volume","Buyer","Seller"]
+        if not any([c.rstrip("↕") for c in row] == expected for row in headers):
+            raise ValueError("Unexpected trade schema")
+        stamps = [time.fromisoformat(r[2]) for r in matches]
+        prices = [number(r[3]) for r in matches]
+        result.update(first_time=min(stamps).isoformat(), last_time=max(stamps).isoformat(),
+                      earliest_prices=sorted({str(p) for t,p in zip(stamps,prices) if t == min(stamps)}),
+                      latest_prices=sorted({str(p) for t,p in zip(stamps,prices) if t == max(stamps)}),
+                      high=str(max(prices)),low=str(min(prices)),volume=str(sum(number(r[5]) for r in matches)),
+                      turnover=str(sum(number(r[4]) for r in matches)))
+    return result
 
 
 def fred():
