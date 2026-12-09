@@ -13,4 +13,4 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python research/spotlight_strata.py
+      - run: python research/spotlight_strata.py --interfaces-only

@@ -62,8 +62,12 @@ def sample(ref,ticker,start,end):
 def interface(url):
     html=render(url)
     links=[urljoin(url,h) for h in public_links(html)]
-    excerpts=[line.strip()[:330] for line in html.splitlines() if any(x in line.lower() for x in ("post-trade", "2026-12-08", 'type="date"', "download", ".csv"))]
-    print("interface_markup",json.dumps(excerpts[-14:]),flush=True)
+    component=re.search(r'<preposttrade-archive[^>]*>(.*?)</preposttrade-archive>',html,re.S)
+    if component:
+        print("published_component",json.dumps(dict(text=re.sub(r'<[^>]+>',' ',component[1]).strip()[:1200],
+                                                     urls=public_links(component[1])[:8])),flush=True)
+    print("page",json.dumps(dict(title=re.findall(r"<title>(.*?)</title>",html,re.S)[:1],
+                                 links_of_interest=[u for u in links if "nasdaq" in u and ("post-trade" in u or "posttrade" in u)][:8])),flush=True)
     files=[h for h in links if re.search(r'\.csv(?:\.gz|\.zip)?(?:$|\?)|\.zip(?:$|\?)',h,re.I) and urlparse(h).hostname==urlparse(url).hostname]
     print("interface",json.dumps(dict(host=urlparse(url).hostname,csv_or_zip_links=len(set(files)),example=files[:1],
                                       download_buttons=len(re.findall(r'download=',html,re.I)))),flush=True)
@@ -75,7 +79,8 @@ def interface(url):
 
 
 if __name__=="__main__":
-    for ref,ticker,start,end in [("9100","APRTEC","2026-11-02","2026-12-08"),("9112","SVEA","2026-11-02","2026-12-08"),
+    import sys
+    for ref,ticker,start,end in [] if "--interfaces-only" in sys.argv else [("9100","APRTEC","2026-11-02","2026-12-08"),("9112","SVEA","2026-11-02","2026-12-08"),
                                   ("1580","MODI","2025-09-15","2025-10-03"),("8961","POLAR","2026-09-28","2026-10-19")]:
         try: print(ticker,json.dumps(sample(ref,ticker,start,end)),flush=True)
         except Exception as exc: print(ticker,type(exc).__name__,str(exc)[:130],flush=True)
