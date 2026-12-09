@@ -1,0 +1,16 @@
+name: Public Spotlight and FRED sample
+on:
+  push:
+    branches: [research-se-public-sample-20261209]
+    paths: [research/spotlight_sample.py]
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python research/spotlight_sample.py
