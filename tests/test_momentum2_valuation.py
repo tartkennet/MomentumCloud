@@ -60,3 +60,24 @@ class PortfolioValuationTests(unittest.TestCase):
             refresh(self.report, self.state, self.market, self.fx, copy.deepcopy(self.report))
         self.assertEqual(self.report["valuation_update"]["verified_close"], "2026-12-01")
         self.assertEqual(self.report["accounts"]["A"]["nav_sek"], 25410)
+
+    def test_missing_completed_close_recovered_before_provisional(self):
+        clock=datetime.fromisoformat("2026-12-03T22:00:00+00:00")
+        self.market.cal=calendar(clock)
+        self.market.raw=unittest.mock.Mock(return_value={"TEST":[100,110]})
+        self.market.actions=unittest.mock.Mock()
+        self.market.dividends=[]
+        self.report["valuation_update"]={"verified_close":"2026-12-01","quotes":{}}
+        for a in self.state["accounts"].values():
+            a["processed_through"]="2026-12-02"
+        with patch("momentum2_valuation.datetime",wraps=datetime) as stamp, \
+             patch("momentum2_valuation.Market",return_value=self.market), \
+             patch("momentum2_valuation.fx_rates",return_value=self.fx), \
+             patch("momentum2_provisional.provisional_close",return_value={"price_as_of":"2026-12-03","status":"PROVISIONAL_CLOSE_BLOCKED"}):
+            stamp.now.return_value=clock
+            result=close_report(self.state,self.report,"unused",clock)
+        self.assertEqual(result["valuation_update"]["verified_close"],"2026-12-02")
+        self.assertEqual(result["valuation_update"]["target_close"],"2026-12-03")
+        self.assertEqual(result["provisional_close"]["price_as_of"],"2026-12-03")
+        self.assertEqual(self.state["accounts"]["A"]["equity"][-1]["date"],"2026-12-02")
+        self.assertEqual(self.state["accounts"]["A"]["trades"],[self.trade])

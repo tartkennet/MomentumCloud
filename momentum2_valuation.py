@@ -30,9 +30,9 @@ def entry_fx(account, ticker, quantity):
     return sek/usd if usd > 0 and abs(units-quantity) < 1e-8 else None
 
 
-def refresh(report, state, market, fx, prior):
+def refresh(report, state, market, fx, prior, requested_day=None):
     now = datetime.now(timezone.utc)
-    session = calendar(now)
+    session = calendar(datetime.combine(datetime.fromisoformat(requested_day).date(),time(23),NY)) if requested_day else calendar(now)
     day = session["expected_close"]
     closed = datetime.fromisoformat(session["expected_close_at"])
     holdings = {ticker for account in state["accounts"].values() for ticker in account["holdings"]}
@@ -69,6 +69,8 @@ def refresh(report, state, market, fx, prior):
                                       covered=len(quotes), expected=len(holdings), close_error=close_error)
     if phase == "CLOSE_VERIFIED":
         report["valuation_update"]["verified_close"] = day
+    elif previous.get("verified_close"):
+        report["valuation_update"]["verified_close"] = previous["verified_close"]
     for model, account in state["accounts"].items():
         display = report["accounts"][model]
         names = account["holdings"]
@@ -91,9 +93,11 @@ def refresh(report, state, market, fx, prior):
         nav = display["nav_sek"]
         display.update(valuation_pending=False, cash_pct=100 * account["cash_sek"] / nav,
                        valuation_as_of=min(quotes[t]["as_of"] for t in names))
-        baseline = next((p["nav_sek"] for p in reversed(account["equity"]) if p["date"] < quote_day), INITIAL_SEK)
+        prior_session = next((d for d in reversed(session["sessions"]) if d < quote_day), None)
+        baseline = next((p["nav_sek"] for p in reversed(account["equity"]) if p["date"]==prior_session), None)
+        if quote_day == "2026-12-01" and baseline is None:baseline=INITIAL_SEK
         display["statistics"].update(total_return_pct=100*(nav/INITIAL_SEK-1),
-                                     daily_change_sek=nav-baseline, daily_return_pct=100*(nav/baseline-1))
+                                     daily_change_sek=nav-baseline if baseline else None, daily_return_pct=100*(nav/baseline-1) if baseline else None)
         # The display point is separate from finalized equity and cannot overwrite it.
         display["valuation_point"] = dict(date=quote_day, nav_sek=nav)
         positions = {p["ticker"]: p for p in display["positions"]}
@@ -123,8 +127,8 @@ def close_available(day):
 
 
 def close_report(state, prior, cache, now):
-    """Fetch only the holdings valuation inputs, without universe/profile screening."""
-    market = Market(cache, now, budget_seconds=150)
+    """Recover missing completed closes in order; never replay or invent fills."""
+    market = Market(cache, now, budget_seconds=240)
     day = market.cal["expected_close"]
     report = copy.deepcopy(prior)
     report.update(market_calendar=market.cal, expected_price_as_of=day)
@@ -132,39 +136,47 @@ def close_report(state, prior, cache, now):
         report.pop("provisional_close",None)
     if not any(a["holdings"] for a in state["accounts"].values()):
         return report
-    before = next((d for d in reversed(market.cal["sessions"]) if d < day), None)
-    market.days = [before, day] if before else [day]
+    last=report.get("valuation_update",{}).get("verified_close")
+    available=[d for d in market.cal["sessions"] if now>=close_available(d)]
+    # Before the first accepted close, do not reach back before the cohort.
+    targets=[d for d in available if d>last] if last else ([day] if day in available else [])
     try:
-        if now < close_available(day):
-            report["valuation_update"] = dict(prior.get("valuation_update", {}),
-                status="CLOSE_PENDING", target_close=day, close_error=None)
+        fx=fx_rates(cache,now) if targets else None
+        for target in targets:
+            before=next((d for d in reversed(market.cal["sessions"]) if d<target),None)
+            market.days=[before,target] if before else [target]
+            if any(any(t["session"]>target for t in a["trades"]) or
+                   any(e.get("effective","")>target for e in a["events"])
+                   for a in state["accounts"].values()):
+                raise DataBlocked("MISSED_CLOSE_REQUIRES_HISTORICAL_LEDGER_REPLAY")
+            if before:
+                try:market.bars_by_day[before]=market.raw(before)
+                except DataBlocked:pass
+            market.splits=[dict(ticker=e["ticker"],execution_date=e["effective"])
+                           for a in state["accounts"].values() for e in a["events"] if e["kind"]=="SPLIT"]
+            candidate=copy.deepcopy(state)
+            market.day=target
+            target_close=calendar(datetime.combine(datetime.fromisoformat(target).date(),time(23),NY))["expected_close_at"]
+            market.now=datetime.fromisoformat(target_close)
+            if any((a.get("processed_through") or "")<target for a in candidate["accounts"].values()):
+                market.actions("splits","execution_date")
+                market.actions("dividends","ex_dividend_date")
+                for account in candidate["accounts"].values():
+                    if (account.get("processed_through") or "")<target:
+                        apply_events(account,market,dated_fx(fx,target),market.now)
+            attempt=copy.deepcopy(report)
+            refresh(attempt,candidate,market,fx,report,requested_day=target)
+            if attempt.get("valuation_update",{}).get("verified_close")!=target:
+                raise DataBlocked(attempt.get("valuation_update",{}).get("close_error") or "MISSING_HOLDING_CLOSES")
+            state["accounts"]=candidate["accounts"]
+            report=attempt
+            report.pop("provisional_close",None)
+        if now<close_available(day):
+            report["valuation_update"]=dict(report.get("valuation_update",{}),status="CLOSE_PENDING",target_close=day,close_error=None)
+            # Restore current session clock after historical recovery.
+            market.day=day;market.now=now
             from momentum2_provisional import provisional_close
             report["provisional_close"]=provisional_close(market,state,cache,now)
-            return report
-        fx = fx_rates(cache, now)
-        if before:
-            try:
-                market.bars_by_day[before] = market.raw(before)
-            except DataBlocked:
-                pass
-        # Only needed for per-position daily comparisons. The accepted ledger
-        # already supplies split-adjusted quantities through the marked session.
-        market.splits = [dict(ticker=e["ticker"], execution_date=e["effective"])
-                         for a in state["accounts"].values() for e in a["events"] if e["kind"]=="SPLIT"]
-        candidate = copy.deepcopy(state)
-        if any((a.get("processed_through") or "") < day for a in candidate["accounts"].values()):
-            market.day = day
-            market.now = datetime.fromisoformat(market.cal["expected_close_at"])
-            market.actions("splits","execution_date")
-            market.actions("dividends","ex_dividend_date")
-            for account in candidate["accounts"].values():
-                if (account.get("processed_through") or "") < day:
-                    apply_events(account,market,dated_fx(fx,day),market.now)
-        refresh(report, candidate, market, fx, prior)
-        if report.get("valuation_update", {}).get("verified_close")==day:
-            state["accounts"] = candidate["accounts"]
-            report.pop("provisional_close",None)
     except DataBlocked as error:
-        report["valuation_update"] = dict(prior.get("valuation_update", {}),
-            status="CLOSE_PENDING", target_close=day, close_error=str(error))
+        report["valuation_update"]=dict(report.get("valuation_update",{}),status="CLOSE_PENDING",target_close=day,close_error=str(error))
     return report

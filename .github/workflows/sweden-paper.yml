@@ -6,6 +6,8 @@ on:
     paths: ['sweden_*.py','.github/workflows/sweden-paper.yml']
   schedule:
     - cron: '20 18 * * 1-5'
+    # Independent retry if GitHub misses the first scheduled invocation.
+    - cron: '20 20 * * 1-5'
 permissions:
   contents: write
   actions: read

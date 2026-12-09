@@ -15,6 +15,8 @@ on:
     # One routine closing valuation per US trading day; supervisor retries incomplete data
     # or processes genuinely pending paper orders only. No routine intraday quote refresh.
     - cron: '40 21 * * 1-5'
+    # Finalize the previous session after the free daily feed releases it.
+    - cron: '20 5 * * 2-6'
 permissions:
   contents: write
   actions: read

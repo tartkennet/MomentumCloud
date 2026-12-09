@@ -23,6 +23,15 @@ def dispatch_due(now,cal,running,last_completed_at,complete,close_verified=False
     return last_completed_at is None or (now-last_completed_at).total_seconds()>=300
 
 
+def active_run(run, now):
+    """Ignore abandoned queued records beyond the workflow's 65-minute job budget."""
+    if run.get("status")=="completed":return False
+    try:
+        updated=datetime.fromisoformat(run["updated_at"].replace("Z","+00:00"))
+        return 0 <= (now-updated).total_seconds() < 90*60
+    except (KeyError,ValueError,TypeError):
+        return True
+
 def main():
     repo=os.environ['GITHUB_REPOSITORY']
     def gh(*args):return subprocess.check_output(['gh',*args],text=True).strip()
@@ -38,7 +47,7 @@ def main():
             return
         raw=json.loads(gh('api','repos/'+repo+'/actions/runs?branch=main&per_page=40'))
         runs=[r for r in raw['workflow_runs'] if r.get('path')=='.github/workflows/momentum2.yml']
-        running=any(r['status']!='completed' for r in runs)
+        running=any(active_run(r,now) for r in runs)
         completed=[r for r in runs if r['status']=='completed']
         latest=completed[0] if completed else None
         last=datetime.fromisoformat(latest['updated_at'].replace('Z','+00:00')) if latest else None
@@ -47,6 +56,7 @@ def main():
         # Successful full screening is visible without decrypting financial records.
         complete=False
         close_verified=False
+        verified_day=None
         has_pending=True # conservative until first new-format proof
         try:
             branch='momentum2-observed-snapshots'
@@ -54,15 +64,18 @@ def main():
             record=meta['run']+'-'+str(meta['attempt'])
             proof=json.loads(gh('api','repos/'+repo+'/contents/momentum2-journal/'+record+'.json?ref='+branch,'-H','Accept: application/vnd.github.raw+json'))
             complete=bool(proof.get('screening',{}).get('complete') and proof.get('screening',{}).get('profile_coverage',0)>=.90)
-            close_verified=bool(target and proof.get('verified_close')==target)
+            verified_day=proof.get('verified_close')
+            close_verified=bool(target and verified_day==target)
             if isinstance(proof.get('pending_paper_order_count'),int):has_pending=proof['pending_paper_order_count']>0
         except (subprocess.CalledProcessError,KeyError,ValueError):pass
+        available=[d for d in cal["sessions"] if now>=close_available(d)]
+        missing_close=bool(available and (not verified_day or verified_day<available[-1]))
         if target and close_verified and not cal['trading'] and (
             cal['current_session']==target or now.astimezone(close_available(target).tzinfo).hour < 7
         ):
             return
-        if target and not close_verified:
-            due=not running and not close_verified and now>=close_available(target) and (
+        if missing_close or (target and not close_verified):
+            due=not running and missing_close and (
                 last is None or (now-last).total_seconds()>=600)
             options=['-f','valuation_only=true']
         elif cal['trading']:
