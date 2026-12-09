@@ -1,0 +1,67 @@
+name: Swedish five-year partial-sample research
+on:
+  workflow_dispatch:
+  push:
+    branches: [research-momentum-se-us-20261208]
+    paths: ['research_se_diagnostic.py', '.github/workflows/research_se_diagnostic.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-se-identity
+          run-id: 48137779748
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/identity-archive
+      - name: Restore identity data
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/identity" --sealed "$RUNNER_TEMP/identity-archive/se-identity.sealed"
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-se-full-quote
+          run-id: 48138557134
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/quotes-archive
+      - name: Restore quotes data
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/quotes" --sealed "$RUNNER_TEMP/quotes-archive/se-full-quote.sealed"
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-esma-snapshots
+          run-id: 48133160529
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/esma-archive
+      - name: Restore esma data
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/esma" --sealed "$RUNNER_TEMP/esma-archive/esma-snapshots.sealed"
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-benchmark-levels
+          run-id: 48132786623
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/benchmark-archive
+      - name: Restore benchmark data
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: python cache_momentum_inputs.py unseal --cache-dir "$RUNNER_TEMP/benchmark" --sealed "$RUNNER_TEMP/benchmark-archive/benchmark-levels.sealed"
+      - run: python -m pip install -r requirements.txt
+      - run: python research_se_diagnostic.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: se-five-year-diagnostic-result
+          path: research-se-diagnostic-result.json
+          retention-days: 30
