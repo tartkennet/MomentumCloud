@@ -42,6 +42,18 @@ function title(parent,txt){let e=document.createElement('h2');e.textContent=txt;
       }
     }
     el('comparison').textContent='OMX Stockholm GI: ' +d.benchmark.status+'. Backtest: '+d.historical_backtest.status;
+    const q=d.research_diagnostic;
+    if(q?.status==='PARTIAL_SAMPLE_REPLAY_NOT_VERIFIED_FULL_MARKET'){
+      const c=el('comparison');title(c,'Femårstest – ofullständigt forskningsurval');
+      p(c,q.from_day+' – '+q.to_day+' · '+q.screen_sessions+' börsdagar · '+q.sample_isins+' historiska instrument');
+      p(c,q.interpretation_sv);
+      for(const [m,a] of Object.entries(q.models)){
+        const fmt=x=>Number.isFinite(x)?x.toLocaleString('sv-SE',{maximumFractionDigits:2})+' %':'Ej beräknat';
+        p(c,'Modell '+m+': '+money(a.nav_sek)+' · '+fmt(a.stats.total_return_pct)+' · Max nedgång '+fmt(a.stats.max_drawdown_pct)+' · '+a.trades+' simulerade affärer · kostnader '+money(a.stats.trade_costs_sek));
+      }
+      p(c,'OMX Stockholm GI: '+q.omxsgi_return_pct.toLocaleString('sv-SE',{maximumFractionDigits:2})+' % · forskningskörning '+q.source_run);
+      p(c,'Daterat börsuniversum '+q.reference_range.join('–')+' · preliminärt kvalificerade i delurval '+q.qualified_range.join('–')+'. Inga historiska simuleringar är bokförda paper-affärer.');
+    }
     for(const [k,v] of Object.entries(d.sources||{}))p(el('sources'),k+': '+v.status+(v.as_of?' · '+v.as_of:'')+(Number.isFinite(v.same_day_source_close)?' · '+v.same_day_source_close+' preliminära dagskurser':''));
   }catch(e){el('status').textContent='DELIVERY BLOCKED';el('errors').textContent=e.message;}
 })();
