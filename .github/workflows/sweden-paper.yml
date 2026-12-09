@@ -32,4 +32,12 @@ jobs:
       - run: python sweden_test.py
       - run: python sweden_sources.py
       - run: python sweden_quotes.py
+      - name: Count provisional Swedish quote coverage
+        continue-on-error: true
+        env:
+          GH_TOKEN: ''
+          POLYGON_API_KEY: ''
+        run: |
+          day=$(python -c 'import json; from datetime import date; print(date.fromisoformat(json.load(open("se-observation.json"))["expected_price_as_of"]))' 2>/dev/null)
+          python research/sweden_quote_coverage.py "$RUNNER_TEMP/se-daily-quotes" "$day"
       - run: python sweden_paper.py
