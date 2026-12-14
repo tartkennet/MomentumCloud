@@ -1,23 +1,14 @@
 """Daily free-source checks; no historical price or incomplete rank promoted to live."""
-import json, tempfile, re, gzip, hashlib, io, os, shutil
+import json, tempfile, gzip, io, os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from urllib.parse import urljoin,urlparse
-from html.parser import HTMLParser
 import requests
 import xml.etree.ElementTree as ET
 import pandas as pd
 import exchange_calendars as xcals
 from sweden_reference import day_snapshot, delta_day
 from sweden_clock import latest_completed_session
-URL="https://tradereports.nasdaq.com/shares/trade-reports/post-trade"
-class Links(HTMLParser):
-    def __init__(self):super().__init__();self.links=[]
-    def handle_starttag(self,tag,attrs):
-        if tag=="a":
-            href=dict(attrs).get("href","")
-            if href:self.links.append(href)
 def check():
     now=datetime.now(timezone.utc)
     cal=xcals.get_calendar("XSTO")
@@ -53,24 +44,8 @@ def check():
                 total=len({r["isin"] for r in rows})
                 out["screening"].update(total=total,unresolved_inputs=total,universe_as_of=str(current),reference_complete_through_current_day=complete and current==today)
         except Exception as e:out["sources"]["ESMA"]={"status":type(e).__name__}
-    try:
-        r=requests.get(URL,timeout=35); r.raise_for_status(); p=Links();p.feed(r.text)
-        links=[urljoin(URL,h) for h in p.links if day in h and "posttrade" in h.lower()]
-        daily=[h for h in links if not re.search(re.escape(day)+r"T\d{4}",h)]
-        source={"status":"DAILY_FILE_NOT_LINKED","http":r.status_code,"dated_links":len(links),"minute_files":len(links)-len(daily),"date":day,"completeness":"NOT_VERIFIED"}
-        if daily:
-            link=daily[0]
-            if urlparse(link).hostname not in ("tradereports.nasdaq.com","www.nasdaq.com"):raise ValueError("UNAPPROVED_LINK_HOST")
-            resp=requests.get(link,stream=True,timeout=(10,60));resp.raise_for_status()
-            h=hashlib.sha256();size=0; raw=Path(os.environ.get("RUNNER_TEMP","/tmp"))/"se-trades-day.bin"
-            with raw.open("wb") as f:
-                for chunk in resp.iter_content(1024*1024):
-                    size+=len(chunk)
-                    if size>200*1024**2:raise ValueError("DAILY_FILE_TOO_LARGE")
-                    h.update(chunk);f.write(chunk)
-            source=dict(status="DOWNLOADED_UNPARSED_POST_TRADE",bytes=size,sha256=h.hexdigest(),date=day)
-        out["sources"]["Nasdaq_regulatory"]=source
-    except Exception as e:out["sources"]["Nasdaq_regulatory"]={"status":type(e).__name__}
+    from sweden_regulatory import fetch as fetch_regulatory
+    out["sources"]["Nasdaq_regulatory"]=fetch_regulatory(day,Path(os.environ.get("RUNNER_TEMP","/tmp"))/"se-trades-day.bin")
     try:
         r=requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",params={"id":"NASDAQOMXSGI","cosd":str(today-timedelta(days=550)),"coed":day},timeout=40);r.raise_for_status()
         df=pd.read_csv(io.BytesIO(r.content));df.iloc[:,1]=pd.to_numeric(df.iloc[:,1],errors="coerce");df=df.dropna(); latest=str(df.iloc[-1,0])

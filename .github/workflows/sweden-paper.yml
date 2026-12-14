@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['sweden_*.py','tests/test_sweden_clock.py','.github/workflows/sweden-paper.yml']
+    paths: ['sweden_*.py','tests/test_sweden*.py','.github/workflows/sweden-paper.yml']
   schedule:
     - cron: '20 18 * * 1-5'
     # Independent retry if GitHub misses the first scheduled invocation.
@@ -31,8 +31,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt yfinance
-      - run: python -m py_compile sweden_paper.py sweden_sources.py sweden_reference.py sweden_engine.py sweden_test.py sweden_quotes.py sweden_clock.py
-      - run: python -m unittest discover -s tests -p test_sweden_clock.py -v
+      - run: python -m py_compile sweden_paper.py sweden_sources.py sweden_reference.py sweden_engine.py sweden_test.py sweden_quotes.py sweden_clock.py sweden_regulatory.py
+      - run: python -m unittest discover -s tests -p 'test_sweden*.py' -v
       - run: python sweden_test.py
       - run: python sweden_sources.py
       - run: python sweden_quotes.py
