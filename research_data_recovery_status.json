@@ -468,5 +468,38 @@
     "status": "DATA_BLOCKED",
     "source_as_of": "2026-12-08",
     "published_verified": true
+  },
+  "sweden_current_source_entitlements": {
+    "as_of": "2026-12-14T20:28:42Z",
+    "run": 49385217724,
+    "job": 151994324340,
+    "status": "DATA_BLOCKED",
+    "finnhub": {
+      "symbols_http": 401,
+      "profile_http": 403,
+      "candles_http": 403,
+      "quote_http": 403,
+      "splits_http": 403,
+      "dividends_http": 403,
+      "scope": "Actual existing secret tested against Sweden; expected market access not established."
+    },
+    "nasdaq_regulatory": {
+      "http": 200,
+      "requested_date": "2026-12-14",
+      "target_date_present": false,
+      "transport": "urllib"
+    },
+    "nasdaq_index_page": {
+      "http": 200,
+      "scope": "Public index page accessible; not independent evidence of final closing observation."
+    },
+    "fred": {
+      "http": 200,
+      "latest": "2026-12-11"
+    },
+    "other_api_keys": "ALPACA/BORSDATA/EODHD/DATACEDAR/TWELVEDATA not configured under tested names",
+    "datacedar": "Provider advertises live Stockholm and free raw daily history for one year; not authenticated or independently validated, may be incomplete and does not by itself meet 280-session or point-in-time profile criteria.",
+    "production_transport_fix": "86143161828f70a706687cfcc70e19e8979235e0",
+    "notes": "No strategy changes, market data licensing changes, actual orders or paid subscriptions."
   }
 }
