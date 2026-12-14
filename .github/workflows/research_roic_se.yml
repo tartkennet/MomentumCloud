@@ -1,0 +1,28 @@
+name: ROIC free Sweden data audit
+on:
+  push:
+    branches: [research-momentum-se-us-20261208]
+    paths: [research_roic_se.py, test_research_roic_se.py, .github/workflows/research_roic_se.yml, research_roic_se_trigger.txt]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: roic-sweden-free-key-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest test_research_roic_se.py -v
+      - run: pip install exchange-calendars
+      - name: Check existing free key and compare exact Swedish ISINs
+        env:
+          ROIC_API_KEY: ${{ secrets.ROIC_API_KEY }}
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: python research_roic_se.py
