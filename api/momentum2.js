@@ -1,9 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const zlib=require('node:zlib');
-const ROOT = 'https://raw.githubusercontent.com/tartkennet/MomentumCloud/';
-const REF = 'https://api.github.com/repos/tartkennet/MomentumCloud/git/ref/heads/momentum2-observed-snapshots';
-const request=url=>fetch(url,{signal:AbortSignal.timeout(8000),headers:{'cache-control':'no-cache','user-agent':'MomentumCloud-owner-journal'}});
+const {journalAtHead,reason}=require('../lib/momentum-journal-delivery');
 const VERSION = 'momentumcloud-2.0-20261201';
 
 function decryptEnvelope(envelope,privateKey=process.env.MOMENTUM2_REPORT_PRIVATE_KEY){
@@ -31,23 +29,28 @@ function validate(data) {
 function timing(data, now = Date.now()) {
   const age = now - Date.parse(data.last_success_at);
   const c = data.market_calendar || {};
-  const nextClose = Date.parse(c.next_close);
-  const attempts = [];
-  for (let day = 0; day < 9; day++) {
-    const date = new Date(now + day * 86400000);
-    if ([0,6].includes(date.getUTCDay())) continue;
-    const d = new Date(date); d.setUTCHours(21,40,0,0);
-    if (+d > now) attempts.push(+d);
+  const expectedAvailable=Date.parse(c.expected_close_available), nextAvailable=Date.parse(c.next_close_available);
+  const verified=data.valuation_update?.verified_close;
+  // The next session is not overdue until its free verified feed is expected.
+  const currentVerified=verified===c.expected_close;
+  const missingCurrent=Number.isFinite(expectedAvailable)&&now>expectedAvailable+90*60000&&!currentVerified;
+  const missingNext=Number.isFinite(nextAvailable)&&now>nextAvailable+90*60000;
+  const attempts=[];
+  for (let day=0;day<9;day++){
+    const date=new Date(now+day*86400000);
+    for(const [hour,minute,weekdays] of [[21,40,[1,2,3,4,5]],[5,20,[2,3,4,5,6]]]){
+      if(!weekdays.includes(date.getUTCDay()))continue;
+      const d=new Date(date);d.setUTCHours(hour,minute,0,0);
+      if(+d>now)attempts.push(+d);
+    }
   }
-  const scheduled = attempts.length ? new Date(Math.min(...attempts)).toISOString() : null;
-  const nextValuation = data.valuation_update?.verified_close === c.expected_close
-    ? Date.parse(c.next_close_available)
-    : Math.max(Date.parse(c.expected_close_available),Date.parse(scheduled));
-  return {checked_at: new Date(now).toISOString(), next_attempt: scheduled,
-    next_valuation: Number.isFinite(nextValuation) ? new Date(nextValuation).toISOString() : null,
-    next_exchange_open: c.next_open || null, next_exchange_close: c.next_close || null,
-    delayed: !Number.isFinite(age) || age < 0 || age > (now < Date.parse(c.next_open) ? 96 : 26) * 3600000,
-    close_data_delayed: Boolean(Number.isFinite(nextClose) && now > nextClose + 10 * 3600000)};
+  const scheduled=attempts.length?new Date(Math.min(...attempts)).toISOString():null;
+  const due=currentVerified?nextAvailable:expectedAvailable;
+  const delayed=Number.isFinite(expectedAvailable)?missingCurrent||missingNext:!Number.isFinite(age)||age<0||age>26*3600000;
+  return {checked_at:new Date(now).toISOString(), next_attempt:scheduled,
+    next_valuation:Number.isFinite(due)?new Date(due).toISOString():null,
+    next_exchange_open:c.next_open||null,next_exchange_close:c.next_close||null,
+    delayed,close_data_delayed:missingCurrent||missingNext};
 }
 
 function publicReport(data, req) {
@@ -79,25 +82,18 @@ module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   try {
-    const head=await request(REF+'?at='+Date.now());
-    if(!head.ok)throw Error('CURRENT_REF_UNAVAILABLE');
-    const sha=(await head.json())?.object?.sha;
-    if(!/^[a-f0-9]{40}$/.test(sha||''))throw Error('INVALID_CURRENT_REF');
-    const [response,manifest]=await Promise.all([
-      request(ROOT+sha+'/public/data/momentum2.enc.json'),
-      request(ROOT+sha+'/momentum2-current-manifest.json')
-    ]);
-    if(!response.ok||!manifest.ok)throw Error('SOURCE_UNAVAILABLE');
-    const data=validate(decryptEnvelope(await response.json())),m=await manifest.json(),j=data.journal_evidence;
+    const {sha,envelope,manifest:m}=await journalAtHead('momentum2-observed-snapshots','public/data/momentum2.enc.json','momentum2-current-manifest.json');
+    const data=validate(decryptEnvelope(envelope)),j=data.journal_evidence;
     if(!j||String(j.run)!==String(m.run)||String(j.attempt)!==String(m.attempt)||j.source_commit!==m.source_commit||j.record!==String(m.run)+'-'+String(m.attempt))throw Error('JOURNAL_MANIFEST_MISMATCH');
     data.delivery = {verified: true, source: 'append_only_server_journal',commit:sha};
     data.operations = timing(data);
     if (data.operations.delayed) data.errors = [...(data.errors || []), 'SCHEDULED_COLLECTION_OVERDUE'];
     return res.status(200).json(publicReport(data, req));
-  } catch {
+  } catch (error) {
+    const cause=reason(error); console.warn("MOMENTUM2_DELIVERY",cause);
     // The local initial-cohort picture is never an accepted journal or balance.
     return res.status(503).json({version: VERSION, mode: 'PAPER_ONLY', live_approved: false, broker_orders_enabled: false,
-      delivery:{verified:false,source:'unavailable'},accounts:{},top50:{},status:'DELIVERY_BLOCKED',errors:['CURRENT_JOURNAL_UNAVAILABLE']});
+      delivery:{verified:false,source:'unavailable'},accounts:{},top50:{},status:'DELIVERY_BLOCKED',errors:['CURRENT_JOURNAL_UNAVAILABLE',cause]});
   }
 };
 module.exports.validate = validate;

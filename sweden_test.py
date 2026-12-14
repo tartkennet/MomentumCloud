@@ -1,11 +1,15 @@
 """Synthetic fixture only; never reads/writes a production journal."""
-from datetime import timedelta
+from datetime import timedelta,datetime
 import math
 import exchange_calendars as xcals
 import momentum2_strategy as strategy
 from sweden_engine import advance,ledger_audit
+from sweden_clock import latest_completed_session
 def main():
     ex=xcals.get_calendar("XSTO")
+    assert latest_completed_session(datetime.fromisoformat("2026-12-12T10:35:00+00:00"),ex)=="2026-12-11"
+    assert latest_completed_session(datetime.fromisoformat("2026-12-14T09:00:00+00:00"),ex)=="2026-12-11"
+    assert latest_completed_session(datetime.fromisoformat("2026-12-14T18:00:00+00:00"),ex)=="2026-12-14"
     dates=[str(d.date()) for d in ex.sessions_in_range("2024-06-01","2026-02-05")]
     symbols=["TEST%02d"%i for i in range(15)]; bars={}
     for j,d in enumerate(dates):

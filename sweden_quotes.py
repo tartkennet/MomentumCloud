@@ -17,7 +17,10 @@ ROOT=Path(os.environ["RUNNER_TEMP"])
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 def main():
     obs=json.loads(Path("se-observation.json").read_text())
-    if obs.get("non_trading_day") or not (ROOT/"se-current-reference.json").exists():return
+    if not (ROOT/"se-current-reference.json").exists():
+        obs.setdefault("sources",{})["Yahoo_history"]={"status":"IDENTITY_REFERENCE_UNAVAILABLE"}
+        Path("se-observation.json").write_text(json.dumps(obs))
+        return
     mapping=ROOT/"se-identity";mapping.mkdir(exist_ok=True)
     asset="sweden_identity_source_48137779748.sealed"
     sealed=ROOT/asset
@@ -38,7 +41,7 @@ def main():
     records=json.loads((ROOT/"se-current-reference.json").read_text()); day=obs["expected_price_as_of"]; anchors=mp["anchors"]
     by_symbol={}; ambiguity=set(); unmapped=[]
     for rec in records:
-        isin=rec["isin"]; pairs=[p for p in anchors.get(isin,[]) if p.get("month","9999")<=day[:7]]
+        isin=rec["isin"]; pairs=[p for p in anchors.get(isin,[]) if p.get("month","9999")<day[:7]]
         if not pairs:unmapped.append(rec);continue
         last=max(pairs,key=lambda p:p["month"]); symbol=last["symbol"].strip().replace(" ","-").replace(".","-")+".ST"
         if symbol in by_symbol and by_symbol[symbol]["isin"]!=isin:ambiguity.add(symbol)

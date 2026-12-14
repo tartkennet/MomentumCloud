@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 import pandas as pd
 import exchange_calendars as xcals
 from sweden_reference import day_snapshot, delta_day
+from sweden_clock import latest_completed_session
 URL="https://tradereports.nasdaq.com/shares/trade-reports/post-trade"
 class Links(HTMLParser):
     def __init__(self):super().__init__();self.links=[]
@@ -18,17 +19,21 @@ class Links(HTMLParser):
             href=dict(attrs).get("href","")
             if href:self.links.append(href)
 def check():
-    now=datetime.now(timezone.utc); today=now.astimezone(ZoneInfo("Europe/Stockholm")).date()
-    cal=xcals.get_calendar("XSTO"); sessions=cal.sessions_in_range(str(today-timedelta(days=15)),str(today))
-    day=str(sessions[-1].date())
-    if day!=str(today):return {"non_trading_day":True,"expected_price_as_of":day}
-    if now<cal.session_close(sessions[-1]).to_pydatetime()+timedelta(minutes=20):
-        return {"errors":["AWAITING_REGULAR_CLOSE"],"expected_price_as_of":day}
+    now=datetime.now(timezone.utc)
+    cal=xcals.get_calendar("XSTO")
+    day=latest_completed_session(now,cal)
+    today=datetime.fromisoformat(day).date() # source date, not runner date
     out={"expected_price_as_of":day,"sources":{},"screening":{"total":None,"analyzed":0,"qualified":None,"unresolved_inputs":None,"complete":False},"errors":[]}
     with tempfile.TemporaryDirectory() as t:
         sat=today-timedelta(days=(today.weekday()-5)%7)
         try:
-            result=day_snapshot(str(sat),Path(t));out["sources"]["ESMA"]=result
+            attempts=[]
+            for candidate in (sat,sat-timedelta(days=7)):
+                result=day_snapshot(str(candidate),Path(t));attempts.append(result)
+                if result["status"]=="VERIFIED_DATED_REFERENCE_SNAPSHOT":
+                    sat=candidate
+                    break
+            out["sources"]["ESMA"]={**result,"snapshot_attempts":attempts}
             if result["status"]=="VERIFIED_DATED_REFERENCE_SNAPSHOT":
                 ref=json.load(gzip.open(Path(t)/(str(sat)+".json.gz"),"rt"))
                 base={(r["isin"],r["mic"]):r for r in ref["records"]}
@@ -43,7 +48,7 @@ def check():
                     else:
                         complete=False
                 out["sources"]["ESMA"]["delta_results"]=deltas
-                rows=[r for r in base.values() if r["currency"]=="SEK" and r["isin"] and (not r.get("termination") or r["termination"][:10]>day)]
+                rows=[r for r in base.values() if r["currency"]=="SEK" and r["isin"] and (not r.get("first_trade") or r["first_trade"][:10]<=day) and (not r.get("termination") or r["termination"][:10]>day)]
                 Path(os.environ.get("RUNNER_TEMP","/tmp"),"se-current-reference.json").write_text(json.dumps(rows))
                 total=len({r["isin"] for r in rows})
                 out["screening"].update(total=total,unresolved_inputs=total,universe_as_of=str(current),reference_complete_through_current_day=complete and current==today)
@@ -52,7 +57,7 @@ def check():
         r=requests.get(URL,timeout=35); r.raise_for_status(); p=Links();p.feed(r.text)
         links=[urljoin(URL,h) for h in p.links if day in h and "posttrade" in h.lower()]
         daily=[h for h in links if not re.search(re.escape(day)+r"T\d{4}",h)]
-        source={"status":"DAILY_FILE_NOT_LINKED","http":r.status_code,"dated_links":len(links)}
+        source={"status":"DAILY_FILE_NOT_LINKED","http":r.status_code,"dated_links":len(links),"minute_files":len(links)-len(daily),"date":day,"completeness":"NOT_VERIFIED"}
         if daily:
             link=daily[0]
             if urlparse(link).hostname not in ("tradereports.nasdaq.com","www.nasdaq.com"):raise ValueError("UNAPPROVED_LINK_HOST")
@@ -74,13 +79,17 @@ def check():
         out["sources"]["OMXSGI"]={"status":"DATED_INDEX_LEVEL_AVAILABLE" if latest==day else "STALE_INDEX","as_of":latest,"observations":len(df)}
     except Exception as e:out["sources"]["OMXSGI"]={"status":type(e).__name__}
     try:
-        r=requests.get("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",timeout=25);r.raise_for_status()
-        tree=ET.fromstring(r.content);dated=next(c for c in tree.iter() if c.attrib.get("time"))
+        r=requests.get("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml",timeout=25);r.raise_for_status()
+        tree=ET.fromstring(r.content);dated=next((c for c in tree.iter() if c.attrib.get("time")==day),None)
+        if dated is None:raise ValueError("EXPECTED_FX_DATE_ABSENT")
         rates={c.attrib["currency"]:float(c.attrib["rate"]) for c in dated if "currency" in c.attrib}
         fx_day=dated.attrib["time"];rate=rates["SEK"]/rates["USD"]
         out["sources"]["ECB_USDSEK"]={"status":"DATED_REFERENCE_RATE" if fx_day==day else "STALE_REFERENCE_RATE","as_of":fx_day,"rate":rate,"role":"USD-equivalent eligibility thresholds only; no SEK cash conversion"}
     except Exception as e:out["sources"]["ECB_USDSEK"]={"status":type(e).__name__}
     out["errors"]=["DAILY_RAW_OHLC_AND_ACTIONS_NOT_RECONCILED","CURRENT_PROFILES_NOT_VERIFIED","COMPLETE_RANKING_NOT_VERIFIED"]
+    if not out["screening"].get("reference_complete_through_current_day"):out["errors"].append("DATED_REFERENCE_INCOMPLETE")
+    if out["sources"].get("ECB_USDSEK",{}).get("status")!="DATED_REFERENCE_RATE":out["errors"].append("DATED_FX_UNAVAILABLE")
+    if out["sources"].get("OMXSGI",{}).get("status")!="DATED_INDEX_LEVEL_AVAILABLE":out["errors"].append("DATED_INDEX_UNAVAILABLE")
     return out
 if __name__=="__main__":
     try:out=check()

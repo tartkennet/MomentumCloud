@@ -1,8 +1,6 @@
 'use strict';
 const {decryptEnvelope}=require('./momentum2.js');
-const ROOT='https://raw.githubusercontent.com/tartkennet/MomentumCloud/';
-const REF='https://api.github.com/repos/tartkennet/MomentumCloud/git/ref/heads/momentum2-se-observed-snapshots';
-const request=url=>fetch(url,{signal:AbortSignal.timeout(8000),headers:{'cache-control':'no-cache','user-agent':'MomentumCloud-owner-journal'}});
+const {journalAtHead,reason}=require('../lib/momentum-journal-delivery');
 const VERSION='momentumcloud-2.0-se-20261208';
 const researchEnvelope=require('../research/se-diagnostic.enc.json');
 function research(){
@@ -16,16 +14,11 @@ function validate(x){
 module.exports=async function(req,res){
   res.setHeader('Cache-Control','no-store');
   try{
-    const head=await request(REF+'?at='+Date.now());
-    if(!head.ok)throw Error('CURRENT_REF_UNAVAILABLE');
-    const sha=(await head.json())?.object?.sha;
-    if(!/^[a-f0-9]{40}$/.test(sha||''))throw Error('INVALID_CURRENT_REF');
-    const [response,manifest]=await Promise.all([request(ROOT+sha+'/public/data/momentum2-se.enc.json'),request(ROOT+sha+'/sweden-manifest.json')]);
-    if(!response.ok||!manifest.ok)throw Error('SOURCE_UNAVAILABLE');
-    const x=validate(decryptEnvelope(await response.json())), m=await manifest.json();
-    if(String(m.run)!==String(x.journal_evidence.run))throw Error('JOURNAL_MANIFEST_MISMATCH');
+    const {sha,envelope,manifest:m}=await journalAtHead('momentum2-se-observed-snapshots','public/data/momentum2-se.enc.json','sweden-manifest.json');
+    const x=validate(decryptEnvelope(envelope));
+    if(String(m.run)!==String(x.journal_evidence.run)||(m.attempt!=null&&String(m.attempt)!==String(x.journal_evidence.attempt))||(m.source_commit!=null&&m.source_commit!==x.journal_evidence.source_commit))throw Error('JOURNAL_MANIFEST_MISMATCH');
     return res.status(200).json({...x,research_diagnostic:research(),delivery:{verified:true,source:'independent_encrypted_server_journal',commit:sha}});
 
-  }catch{return res.status(503).json({version:VERSION,market:'SE',status:'DELIVERY_BLOCKED',mode:'PAPER_ONLY',accounts:{},errors:['SWEDISH_JOURNAL_UNAVAILABLE']});}
+  }catch(error){const cause=reason(error);console.warn("MOMENTUM2_SE_DELIVERY",cause);return res.status(503).json({version:VERSION,market:'SE',status:'DELIVERY_BLOCKED',mode:'PAPER_ONLY',accounts:{},delivery:{verified:false,source:'unavailable'},errors:['SWEDISH_JOURNAL_UNAVAILABLE',cause]});}
 };
 module.exports.validate=validate;

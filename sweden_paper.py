@@ -78,20 +78,24 @@ def main():
             base=git("rev-parse","HEAD");state=new_state(now)
         observation_path=Path("se-observation.json")
         observation=json.loads(observation_path.read_text()) if observation_path.exists() else {"errors":["INITIALIZED_AWAITING_DAILY_SOURCE_CHECK"]}
-        if observation.get("non_trading_day") and remote:return
+        # A delayed runner on a weekend or before the next close must still
+        # observe the latest completed session; never regress accepted state.
+        if prior_report and observation.get("expected_price_as_of") and prior_report.get("price_as_of") and observation["expected_price_as_of"]<prior_report["price_as_of"]:
+            raise RuntimeError("REFUSING_REGRESSIVE_SWEDISH_OBSERVATION")
+
         raw=Path(os.environ.get("RUNNER_TEMP","/tmp"))/"se-trades-day.bin"
         if raw.exists() and observation.get("sources",{}).get("Nasdaq_regulatory",{}).get("status")=="DOWNLOADED_UNPARSED_POST_TRADE":
             archive=d/"exchange";archive.mkdir()
             shutil.copyfile(raw,archive/"nasdaq-post-trade.bin")
             (archive/"manifest.json").write_text(json.dumps(observation["sources"]["Nasdaq_regulatory"]))
-            raw_asset="sweden_exchange_"+observation["expected_price_as_of"]+"_"+os.environ["GITHUB_RUN_ID"]+".sealed"
+            raw_asset="sweden_exchange_"+observation["expected_price_as_of"]+"_"+os.environ["GITHUB_RUN_ID"]+"_"+os.environ.get("GITHUB_RUN_ATTEMPT","1")+".sealed"
             raw_sealed=d/raw_asset;transfer("seal",archive,raw_sealed)
             subprocess.run(["gh","release","upload","momentum2-paper-inputs-v1",str(raw_sealed)],check=True,timeout=180)
             observation["sources"]["Nasdaq_regulatory"]["archive_sha256"]=hashlib.sha256(raw_sealed.read_bytes()).hexdigest()
             observation["sources"]["Nasdaq_regulatory"]["archive_asset"]=raw_asset
         daily_quotes=Path(os.environ.get("RUNNER_TEMP","/tmp"))/"se-daily-quotes"
         if (daily_quotes/"manifest.json").exists():
-            quote_asset="sweden_quotes_"+observation["expected_price_as_of"]+"_"+os.environ["GITHUB_RUN_ID"]+".sealed"
+            quote_asset="sweden_quotes_"+observation["expected_price_as_of"]+"_"+os.environ["GITHUB_RUN_ID"]+"_"+os.environ.get("GITHUB_RUN_ATTEMPT","1")+".sealed"
             quote_sealed=d/quote_asset;transfer("seal",daily_quotes,quote_sealed)
             subprocess.run(["gh","release","upload","momentum2-paper-inputs-v1",str(quote_sealed)],check=True,timeout=180)
             observation["sources"]["Yahoo_history"]["archive_asset"]=quote_asset
@@ -120,10 +124,19 @@ def main():
                 elif prior_report and prior_report.get("price_as_of")==observation.get("expected_price_as_of") and prior_report.get("ranking_verification",{}).get("verified"):
                     # Idempotent same-session retries must not falsely invalidate a previously
                     # accepted result or duplicate paper trades. Retain the successful journal.
+                    evidence=r["journal_evidence"]
                     r=copy.deepcopy(prior_report)
+                    r["journal_evidence"]=evidence
                     r["checked_at"]=now.isoformat()
             except (ValueError,RuntimeError) as e:
                 r["errors"].append(str(e))
+        if r["status"]=="DATA_BLOCKED" and prior_report and prior_report.get("ranking_verification",{}).get("verified") and prior_report.get("price_as_of")==observation.get("expected_price_as_of"):
+            evidence=r["journal_evidence"]
+            current_errors=r["errors"]
+            r=copy.deepcopy(prior_report)
+            r["journal_evidence"]=evidence
+            r["checked_at"]=now.isoformat()
+            r["latest_source_check_errors"]=current_errors
         if "engine" in state and r["status"]=="DATA_BLOCKED" and prior_report:
             # Preserve accepted holdings, deals and prior marked values with explicit
             # price dates. A failed refresh never advances last_success_at.
@@ -138,7 +151,7 @@ def main():
         asset="sweden_journal_"+os.environ["GITHUB_RUN_ID"]+"_"+os.environ.get("GITHUB_RUN_ATTEMPT","1")+".sealed"
         sealed=d/asset; transfer("seal",private,sealed)
         subprocess.run(["gh","release","upload","momentum2-paper-inputs-v1",str(sealed)],check=True,timeout=180)
-        meta={"asset":asset,"sha256":hashlib.sha256(sealed.read_bytes()).hexdigest(),"state_sha256":strategy.digest(state),"run":os.environ["GITHUB_RUN_ID"]}
+        meta={"asset":asset,"sha256":hashlib.sha256(sealed.read_bytes()).hexdigest(),"state_sha256":strategy.digest(state),"run":os.environ["GITHUB_RUN_ID"],"attempt":os.environ.get("GITHUB_RUN_ATTEMPT","1"),"source_commit":os.environ["GITHUB_SHA"],"expected_price_as_of":r.get("expected_price_as_of")}
         work=d/"work";git("worktree","add","--detach",str(work),base)
         try:
             def write(path,obj):
@@ -149,6 +162,9 @@ def main():
             git("add","public/data/momentum2-se.enc.json","sweden-manifest.json","vercel.json",cwd=work)
             git("-c","user.name=github-actions[bot]","-c","user.email=41898282+github-actions[bot]@users.noreply.github.com","commit","-m","Sweden independent paper observation "+meta["run"],cwd=work)
             git("push","origin","HEAD:refs/heads/"+BRANCH,cwd=work)
+            expected=git("rev-parse","HEAD",cwd=work)
+            actual=git("ls-remote","--heads","origin","refs/heads/"+BRANCH,cwd=work).split()[0]
+            if expected!=actual:raise RuntimeError("SWEDEN_JOURNAL_PUBLICATION_UNVERIFIED")
         finally:git("worktree","remove","--force",str(work))
         print("SWEDEN_PUBLISHED",r["status"],r["screening"],flush=True)
 

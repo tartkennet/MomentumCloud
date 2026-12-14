@@ -66,3 +66,40 @@ test('verified journal resolves exact current ref and requires matching manifest
   let r=result();await handler({},r);assert.equal(r.code,200);assert.equal(r.body.delivery.commit,sha);assert.equal(r.body.journal_evidence.run,'42');assert.equal(seen.length,3);
   mismatch=true;r=result();await handler({},r);assert.equal(r.code,503);assert.equal(r.body.delivery.verified,false);assert.deepEqual(r.body.accounts,{});
 });
+
+test('temporary journal network or raw 503 failures are retried at the exact live commit', async t => {
+  const {journalAtHead}=require('../lib/momentum-journal-delivery');
+  const sha='c'.repeat(40), counts=new Map();
+  t.mock.method(global,'fetch',async url=>{
+    const count=(counts.get(url)||0)+1;counts.set(url,count);
+    if(count===1) return {ok:false,status:503};
+    if(url.includes('/git/ref/heads/'))return {ok:true,json:async()=>({object:{sha}})};
+    assert.ok(url.includes('/'+sha+'/'));
+    return {ok:true,json:async()=>({test:true})};
+  });
+  const r=await journalAtHead('momentum2-observed-snapshots','data.enc.json','manifest.json');
+  assert.equal(r.sha,sha);
+  assert.equal(counts.size,3);
+  assert.ok([...counts.values()].every(n=>n===2));
+});
+
+test('live current branch endpoint fallback never returns a previous cached commit', async t=>{
+  const {journalAtHead}=require('../lib/momentum-journal-delivery');
+  const sha='d'.repeat(40);
+  t.mock.method(global,'fetch',async url=>{
+    if(url.includes('/git/ref/heads/'))return {ok:false,status:403};
+    if(url.includes('/branches/'))return {ok:true,json:async()=>({commit:{sha}})};
+    assert.ok(url.includes('/'+sha+'/'));
+    return {ok:true,json:async()=>({})};
+  });
+  assert.equal((await journalAtHead('momentum2-observed-snapshots','data.enc.json','manifest.json')).sha,sha);
+});
+
+test('Friday verified close is not overdue before Monday free feed deadline',()=>{
+ const data={last_success_at:'2026-12-12T11:38:17Z',valuation_update:{verified_close:'2026-12-11'},
+   market_calendar:{expected_close:'2026-12-11',expected_close_available:'2026-12-12T05:05:00Z',next_close_available:'2026-12-15T05:05:00Z'}};
+ assert.equal(handler.timing(data,Date.parse('2026-12-14T20:13:00Z')).delayed,false);
+ assert.equal(handler.timing(data,Date.parse('2026-12-15T07:00:00Z')).delayed,true);
+ const before={...data,valuation_update:{verified_close:'2026-12-10'}};
+ assert.equal(handler.timing(before,Date.parse('2026-12-12T07:00:00Z')).delayed,true);
+});

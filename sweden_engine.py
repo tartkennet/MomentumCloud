@@ -12,6 +12,7 @@ import momentum2 as live
 import momentum2_strategy as strategy
 import momentum2_portfolio as portfolio
 import momentum2_data as data
+from sweden_clock import latest_completed_session
 
 TZ=ZoneInfo("Europe/Stockholm")
 def require(ok,code):
@@ -85,12 +86,10 @@ def ledger_audit(state):
 
 def advance(previous,panel,now,start,exchange):
     """Atomic state advance for the current completed close only."""
-    today=now.astimezone(TZ).date().isoformat()
+    day=latest_completed_session(now,exchange)
     sessions=[str(d.date()) for d in exchange.sessions_in_range(str(now.date()-timedelta(days=560)),str(now.date()+timedelta(days=35)))]
-    require(today in sessions,"NON_TRADING_DAY")
-    ix=sessions.index(today);opened=exchange.session_open(today).to_pydatetime();closed=exchange.session_close(today).to_pydatetime()
-    require(now>=closed+timedelta(minutes=20),"AWAITING_CLOSE")
-    day=today; prior=sessions[ix-1]
+    ix=sessions.index(day);opened=exchange.session_open(day).to_pydatetime();closed=exchange.session_close(day).to_pydatetime()
+    prior=sessions[ix-1]
     cal=dict(trading=False,current_session=day,trading_days=sessions,sessions=sessions[:ix+1],expected_close=day,next_close=exchange.session_close(sessions[ix+1]).isoformat())
     validate_panel(panel,day,cal["sessions"])
     panel=copy.deepcopy(panel)
