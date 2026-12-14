@@ -63,10 +63,27 @@ def main():
         todo=[(k,x,'EXACT_ISIN_MIC') for k,x in sorted(strict.items())]+[(k,x,'EXACT_ISIN_VENUE_UNRESOLVED') for k,x in sorted(extra.items())]
         log(status='COLLECTION_STARTED',target=TARGET,reference=len(ref),strict_matches=len(strict),venue_unresolved_limited=len(extra),catalog_rows=len(rows),identity=counts)
         if not todo:return
+        # Retrieve the market-wide published split feed within the same free
+        # rate limiter. The documented maximum page size here is 500, not 1000.
+        split_code,split_page=c.get('stock-splits',**{'date.gte':begin,'date.lte':TARGET,'limit':500,'order':'asc'})
+        split_rows=[];split_scanned=0;split_complete=False;wanted={x['symbol'] for _,x,_ in todo}
+        for _ in range(40):
+            if split_code!=200:break
+            page_rows=split_page.get('data',[])
+            if not isinstance(page_rows,list):break
+            split_scanned+=len(page_rows)
+            split_rows.extend(x for x in page_rows if x.get('symbol') in wanted)
+            nxt=split_page.get('next_page_url')
+            if not nxt:split_complete=True;break
+            split_code,split_page=c.get(nxt)
+        log(status='SPLIT_SOURCE_AUDIT',http=split_code,marketwide_rows_scanned=split_scanned,matched_ticker_events=len(split_rows),pagination_complete=split_complete)
         totals=Counter();part=0;fail_streak=0
         for offset in range(0,len(todo),50):
             part+=1;folder=tmp/f'chunk-{part:03}';folder.mkdir();audit=[];local=Counter()
-            if part==1:(folder/'catalog.json').write_text(json.dumps(rows))
+            if part==1:
+                (folder/'catalog.json').write_text(json.dumps(rows))
+                (folder/'source_splits.json').write_text(json.dumps(dict(data=split_rows,marketwide_rows_scanned=split_scanned,pagination_complete=split_complete,http=split_code)))
+
             for k,x,identity in todo[offset:offset+50]:
                 identifier=quote(x['id'],safe='')
                 code,raw=c.get('stock-prices/'+identifier,**{'date.gte':begin,'date.lte':TARGET,'adjustment':'none','order':'asc','limit':1000})

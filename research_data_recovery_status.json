@@ -501,5 +501,33 @@
     "datacedar": "Provider advertises live Stockholm and free raw daily history for one year; not authenticated or independently validated, may be incomplete and does not by itself meet 280-session or point-in-time profile criteria.",
     "production_transport_fix": "86143161828f70a706687cfcc70e19e8979235e0",
     "notes": "No strategy changes, market data licensing changes, actual orders or paid subscriptions."
+  },
+  "roic_sweden_free": {
+    "as_of": "2026-12-14",
+    "status": "AUTHENTICATED_SOURCE_RECOVERY_IN_PROGRESS_NOT_CERTIFIED",
+    "run": 49389403897,
+    "job": 152009167316,
+    "reference_records": 693,
+    "catalog_rows": 1217,
+    "exact_isin_mic": 679,
+    "ambiguous": 5,
+    "unmatched": 9,
+    "sample_count": 4,
+    "source_raw_rows": 1521,
+    "all_samples_target_close": true,
+    "compared": 1238,
+    "close_matches": 1231,
+    "ohlc_matches": 1226,
+    "volume_matches": 1113,
+    "one_sample_internal_gaps": 3,
+    "profile_http": 200,
+    "profile_current_market_cap": "not present in sample",
+    "split_initial_http": 400,
+    "split_request_repair": "documented maximum 500 per page, changed collector to corrected market-wide paginated endpoint",
+    "return_adjusted_sample_http": 200,
+    "dividend_payment_dates": "not established",
+    "artifact": "roic_se_probe_49389403897_1.sealed",
+    "sha256": "0ca0767d8318e930bb09939a8d30227ebbd1978e4080bca7937a32b0e026bd75",
+    "limits": "Free plan rate respected; no production parameter changes, no paper trades approved; compare raw with saved evidence and retain gaps."
   }
 }

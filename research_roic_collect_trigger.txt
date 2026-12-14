@@ -1,0 +1,1 @@
+2026-12-14: authenticated sample confirms 4/4 exact target-date raw series. Start rate-limited full research collection.
