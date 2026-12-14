@@ -1,1 +1,1 @@
-{"asset": "sweden_journal_48763016048_1.sealed", "sha256": "69040edfa2b22ba1f44415ead5452ff13b7e37d69260a3972d07f83c2692a39e", "state_sha256": "414c2b95fd1f74d5a4e84684724d6dd7fd4a6f18c53081980a4e7ad0305814bb", "run": "48763016048"}
+{"asset": "sweden_journal_49382983372_1.sealed", "sha256": "5564ffd25f5993c015463f24acc70cd4e4bdbabaf946e2d218bd791092019c12", "state_sha256": "090ae4ef7c3e13022562f2693b36cfbd62ca2d9345b59cecfdde54dfcb92dfbb", "run": "49382983372", "attempt": "1", "source_commit": "e7d287d7f072c09fc8a001b927cc30afaba3dd41", "expected_price_as_of": "2026-12-14"}
