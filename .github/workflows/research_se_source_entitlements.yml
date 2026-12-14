@@ -1,0 +1,22 @@
+name: Sweden free source entitlement audit
+on:
+  push:
+    branches: [research-momentum-se-us-20261208]
+    paths: [research_se_source_entitlements.py, .github/workflows/research_se_source_entitlements.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check source access without printing credentials or market data
+        env:
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          BORSDATA_API_KEY: ${{ secrets.BORSDATA_API_KEY }}
+          EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
+          DATACEDAR_API_KEY: ${{ secrets.DATACEDAR_API_KEY }}
+          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+        run: python research_se_source_entitlements.py
