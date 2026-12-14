@@ -28,7 +28,10 @@ def main():
         price_as_of="2026-12-01T20:45:00+00:00",daily_change_sek=1234.56,daily_return_pct=1.23,
         fx_effect_sek=-2345.67,score=99,exit_level=18)]
     report["accounts"]["A"]["pending"]=dict(orders=[dict(ticker="TEST001",side="BUY",quantity=2,reason="INITIAL_PAPER_PORTFOLIO")])
+    blocked=False
     def reply(route):
+        if blocked:
+            return route.fulfill(status=503,content_type="application/json",body=json.dumps(dict(version=report["version"],delivery={"verified":False},accounts={},errors=["CURRENT_JOURNAL_UNAVAILABLE"])))
         from urllib.parse import urlparse,parse_qs
         query=parse_qs(urlparse(route.request.url).query)
         model=query.get("model",[None])[0]
@@ -89,6 +92,14 @@ def main():
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
                 page.locator("nav [data-tab=overview]").click()
                 page.screenshot(path=str(out/("mobile-"+str(width)+".png")),full_page=True)
+                blocked=True
+                page.evaluate("load()")
+                assert "DELIVERY BLOCKED" in page.locator("#status").inner_text()
+                assert page.locator("#positions tbody tr").count()==0
+                assert page.locator("#primary-metrics").inner_text()==""
+                blocked=False
+                page.evaluate("load()")
+                page.locator("#positions tbody tr").first.wait_for()
                 assert not errors,errors
                 result.append(dict(width=width,panels=6,overflow=False,script_errors=0))
                 page.close()

@@ -2,6 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "cleanUrls": true,
+  "functions": {
+    "api/momentum2.js": {"maxDuration": 60},
+    "api/momentum2-se.js": {"maxDuration": 60}
+  },
   "git": {
     "deploymentEnabled": {
       "h3-observed-snapshots": false,

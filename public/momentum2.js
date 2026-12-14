@@ -62,6 +62,7 @@ function rankedRows(model){
   return (data.rankings?.[model]||data.top50?.[model]||[]).map(r=>({...common.get(r.ticker),...r}));
 }
 async function fetchRanking(){
+  if(data.delivery?.verified!==true){renderRanking();return;}
   const model=$('rank-model').value;
   if($('rank-count').value!=='all'){renderRanking();return;}
   if(allRanking[model]?.generation===data.generated_at){renderRanking();return;}
@@ -80,12 +81,17 @@ async function fetchRanking(){
       if(!Array.isArray(page.rows)||(page.rows.length===0&&rows.length<total))throw new Error('Ofullständig rankning.');
       rows.push(...page.rows);
     }
+    if(data.delivery?.verified!==true||data.generated_at!==generation)return;
     allRanking[model]={generation,rows};
     renderRanking();
-  }catch(error){$('rank-table').textContent=error.message;}
+  }catch(error){if(data.delivery?.verified===true)$('rank-table').textContent=error.message;}
   finally{rankingLoading=false;}
 }
 function renderRanking(){
+  if(data.delivery?.verified!==true){
+    $('rank-status').textContent='Verifierad journal saknas.';
+    $('rank-table').replaceChildren();return;
+  }
   const model=$('rank-model').value;
   const query=$('rank-search').value.trim().toUpperCase();
   const full=$('rank-count').value==='all'&&allRanking[model]?.generation===data.generated_at;
@@ -192,13 +198,27 @@ function render(){
   $('archives').innerHTML=(data.archive?.legacy_accounts||[]).map(a=>'<p><a href="'+esc(a.url)+'" target="_blank" rel="noopener noreferrer">'+esc(a.name)+'</a> · '+esc(a.commit.slice(0,8))+'</p>').join('')||'<p>Arkivet registreras vid den första produktionskörningen.</p>';
   renderRanking();drawChart();capitalPreview();
 }
+let journalLoading=false;
+function unavailable(errors){
+  data={accounts:{},top50:{},rankings:{},screening:{},errors:[]};allRanking={};
+  $('status').textContent='DELIVERY BLOCKED · PAPER ONLY';
+  $('freshness').textContent='Aktuell verifierad journal saknas. Automatiskt återförsök.';
+  $('error').textContent=(errors||[]).filter(e=>typeof e==='string').join(' · ')||'Den aktuella journalen kunde inte hämtas.';
+  for(const id of ['primary-metrics','positions','invested','coverage','scope','model-cards','benchmarks','trades','pending','statistics','backtest','exclusions','examples','evaluation','daily-report','run-status','sources','archives','chart','legend','capital-preview','rank-table'])$(id).replaceChildren();
+  renderRanking();
+}
 async function load(){
+  if(journalLoading)return;
+  journalLoading=true;
   try{
     const response=await fetch('/api/momentum2',{cache:'no-store'});
     const result=await response.json();
-    if(result.version!=='momentumcloud-2.0-20261201')throw new Error('Fel portföljversion');
+    if(!response.ok||result.version!=='momentumcloud-2.0-20261201'||result.delivery?.verified!==true){
+      unavailable(result.errors);return;
+    }
     data=result;render();
-  }catch{ $('status').textContent='DATA BLOCKED';$('error').textContent='Den aktuella journalen kunde inte hämtas.'; }
+  }catch{unavailable();}
+  finally{journalLoading=false;}
 }
 for(const link of document.querySelectorAll('nav [data-tab]'))link.addEventListener('click',()=>navigate(link.dataset.tab));
 window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)));

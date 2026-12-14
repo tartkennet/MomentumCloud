@@ -4,12 +4,17 @@ const money=x=>Number.isFinite(x)?new Intl.NumberFormat('sv-SE',{style:'currency
 const number=x=>Number.isFinite(x)?String(x):'Ej verifierat';
 function p(parent,txt){let e=document.createElement('p');e.textContent=txt;parent.append(e);return e}
 function title(parent,txt){let e=document.createElement('h2');e.textContent=txt;parent.append(e)}
-(async()=>{
+let loading=false;
+function clearSections(){for(const id of ['models','trades','coverage','ranking','comparison','sources'])el(id).replaceChildren();}
+async function load(){
+  if(loading)return;
+  loading=true;
   try{
     const res=await fetch('/api/momentum2-se',{cache:'no-store'});const d=await res.json();
-    if(!res.ok||d.market!=='SE'||!d.delivery?.verified)throw Error('Aktuell svensk serverjournal kan inte hämtas.');
+    if(!res.ok||d.market!=='SE'||d.version!=='momentumcloud-2.0-se-20261208'||!d.delivery?.verified)throw Error((d.errors||[]).join(' · ')||'Aktuell svensk serverjournal kan inte hämtas.');
+    clearSections();
     el('status').textContent=d.status+' / PAPER ONLY';
-    el('freshness').textContent='Start: '+d.start_date+' · Journal: '+d.generated_at+' · Verifierad kursdag: '+(d.price_as_of||'saknas');
+    el('freshness').textContent='Start: '+d.start_date+' · Journal: '+d.generated_at+' · Avsedd kursdag: '+(d.expected_price_as_of||'saknas')+' · Verifierad kursdag: '+(d.price_as_of||'saknas');
     el('errors').textContent=(d.errors||[]).join(' · ');
     for(const [m,a] of Object.entries(d.accounts)){
       const c=document.createElement('article');c.className='card';title(c,'Modell '+m+(m==='A'?' · Huvudportfölj':''));
@@ -55,5 +60,7 @@ function title(parent,txt){let e=document.createElement('h2');e.textContent=txt;
       p(c,'Daterat börsuniversum '+q.reference_range.join('–')+' · preliminärt kvalificerade i delurval '+q.qualified_range.join('–')+'. Inga historiska simuleringar är bokförda paper-affärer.');
     }
     for(const [k,v] of Object.entries(d.sources||{}))p(el('sources'),k+': '+v.status+(v.as_of?' · '+v.as_of:'')+(Number.isFinite(v.same_day_source_close)?' · '+v.same_day_source_close+' preliminära dagskurser':''));
-  }catch(e){el('status').textContent='DELIVERY BLOCKED';el('errors').textContent=e.message;}
-})();
+  }catch(e){clearSections();el('status').textContent='DELIVERY BLOCKED / PAPER ONLY';el('freshness').textContent='Aktuell verifierad journal saknas. Automatiskt återförsök.';el('errors').textContent=e.message;}
+  finally{loading=false;}
+}
+load();setInterval(load,90000);

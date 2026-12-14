@@ -103,3 +103,17 @@ test('Friday verified close is not overdue before Monday free feed deadline',()=
  const before={...data,valuation_update:{verified_close:'2026-12-10'}};
  assert.equal(handler.timing(before,Date.parse('2026-12-12T07:00:00Z')).delayed,true);
 });
+
+test('raw journal outages fall back only to the exact immutable GitHub contents revision', async t=>{
+  const {journalAtHead}=require('../lib/momentum-journal-delivery');
+  const sha='e'.repeat(40), fallback=[];
+  t.mock.method(global,'fetch',async(url,options)=>{
+    if(url.includes('/git/ref/heads/'))return {ok:true,json:async()=>({object:{sha}})};
+    if(url.includes('raw.githubusercontent.com'))return {ok:false,status:503};
+    assert.equal(new URL(url).searchParams.get('ref'),sha);
+    assert.equal(options.headers.accept,'application/vnd.github.raw+json');
+    fallback.push(url);return {ok:true,json:async()=>({})};
+  });
+  assert.equal((await journalAtHead('momentum2-observed-snapshots','data.enc.json','manifest.json')).sha,sha);
+  assert.equal(fallback.length,2);
+});
