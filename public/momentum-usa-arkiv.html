@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="sv" data-theme="light">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fcf6ed">
+  <title>Tidigare momentumvy · USA</title>
+  <link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/quality-earnings.css"><link rel="stylesheet" href="/momentum-app.css">
+  <link rel="stylesheet" href="/momentum2.css">
+  <script src="/momentum2.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/">◈ <span>MomentumCloud</span></a>
+    <p class="eyebrow sidebar-label">MOMENTUM 2.0</p>
+    <nav aria-label="Huvudnavigation">
+      <a href="/momentum-sverige-arkiv">🇸🇪 Sverige</a>
+      <a href="#overview" data-tab="overview">◉ Översikt</a>
+      <a href="#models" data-tab="models">▦ Tre modeller</a>
+      <a href="#ranking" data-tab="ranking">↗ Rankning</a>
+      <a href="#transactions" data-tab="transactions">⇄ Affärer</a>
+      <a href="#research" data-tab="research">◷ Historik och risk</a>
+      <a href="#operations" data-tab="operations">⚙ Drift och arkiv</a>
+    </nav>
+    <div class="sidebar-foot"><span class="tag">PAPER ONLY</span><p>USA · hela aktier · SEK</p></div>
+  </aside>
+  <div class="app-shell">
+    <header><a href="/">← Nya tester</a><span>Tidigare momentumvy · USA</span><a href="/momentum-sverige-arkiv">🇸🇪 Sverige</a><button id="theme" type="button" aria-label="Byt färgtema">◐ Tema</button></header>
+    <main>
+      <section id="overview" data-panel>
+        <div class="page-heading"><p class="eyebrow">MODELL A · BALANSERAT MOMENTUM</p><h1>Styrka över tid.</h1>
+          <p>Ny paper-portfölj med 25 000 kr och start 1 december 2026.</p></div>
+        <article class="card status-card" aria-live="polite">
+          <span class="badge" id="status">Hämtar verifierad uppdatering…</span>
+          <p id="freshness">Den aktiva portföljen väntar på sin första observation.</p>
+          <p id="error" role="status"></p>
+        </article>
+        <div id="primary-metrics" class="summary-grid"></div>
+        <article class="card"><div class="section-top"><h2>Aktuella innehav</h2><span id="invested" class="badge"></span></div><div id="positions"></div></article>
+        <article class="card"><h2>Kapitalets utveckling</h2><div id="chart" class="chart"></div><p class="caption">Observerade nettovärden i SEK. Index visas när totalavkastning och gemensamt startvärde har verifierats.</p><div id="legend"></div></article>
+        <article class="card"><h2>Marknadstäckning</h2><div id="coverage" class="summary-grid"></div><p id="scope" class="caption"></p></article>
+        <article class="card"><h2>Daglig rapport</h2><div id="daily-report"></div></article>
+      </section>
+      <section id="models" data-panel hidden>
+        <div class="page-heading"><p class="eyebrow">SAMMA START OCH HANDELSVILLKOR</p><h1>Tre vägar genom marknaden.</h1></div>
+        <div id="model-cards" class="model-grid"></div>
+        <article class="card"><h2>Jämförelseindex</h2><div id="benchmarks"></div></article>
+        <article class="card"><h2>Planeringskapital</h2>
+          <form id="capital-form"><label>Kapital i SEK<input id="capital" type="number" min="1" step="1" value="25000" required></label><button type="submit">Visa fördelning</button></form>
+          <div id="capital-preview"></div><p class="caption">Planeringen räknar på hela aktier och kostnadsreserver. De tre registrerade paper-kontona följer sitt startkapital och sin bokförda historik.</p>
+        </article>
+      </section>
+      <section id="ranking" data-panel hidden>
+        <div class="page-heading"><p class="eyebrow">HELA DET INVESTERBARA USA-UNIVERSUMET</p><h1>Momentumrankning.</h1></div>
+        <article class="card">
+          <div class="controls"><label>Modell<select id="rank-model"><option>A</option><option>B</option><option>C</option></select></label>
+          <label>Sök aktie<input id="rank-search" type="search" placeholder="Namn eller ticker"></label>
+          <label>Omfattning<select id="rank-count"><option value="50">Topp 50</option><option value="all">Alla analyserade kandidater</option></select></label></div>
+          <p id="rank-status" class="caption"></p><div id="rank-table" class="table-wrap"></div>
+          <p class="caption">Percentilpoäng beräknas bland verifierat investerbara aktier. Tillgängliga vikter normaliseras för bolag med kortare historik. Klassisk modell C behöver minst sex månaders historik för en beräkningsbar poäng.</p>
+        </article>
+        <article class="card"><h2>Exkluderingar och dataluckor</h2><div id="exclusions"></div></article>
+        <article class="card"><h2>ANF, FIGS och EPAM</h2><div id="examples"></div></article>
+      </section>
+      <section id="transactions" data-panel hidden>
+        <div class="page-heading"><p class="eyebrow">BOKFÖRDA PAPER-AFFÄRER</p><h1>Beslut och genomförande.</h1></div>
+        <article class="card"><div id="trades" class="table-wrap"></div></article>
+        <article class="card"><h2>Planerade affärer och kursproblem</h2><div id="pending"></div></article>
+      </section>
+      <section id="research" data-panel hidden>
+        <div class="page-heading"><p class="eyebrow">RISKMÅTT OCH UTVÄRDERING</p><h1>Resultat med underlag.</h1></div>
+        <article class="card"><h2>Statistik</h2><div id="statistics" class="table-wrap"></div><p class="caption">Sharpe och Sortino beräknas med uttrycklig nollränta efter minst 20 observerade dagsavkastningar. Annualisering kräver minst 252. Kort historik visas med saknade mått.</p></article>
+        <article class="card"><h2>Historiska tester</h2><div id="backtest"></div></article>
+        <article class="card"><h2>Missade vinnare och tidiga försäljningar</h2><div id="evaluation"></div></article>
+        <article class="card"><h2>Registrerade riskregler</h2><p>Individuella exitnivåer använder 3,5 × ATR14. Där verifierade högsta- och lägstakurser saknas används daglig kursvolatilitet över 21 sessioner. Befintliga innehav har en rankningsbuffert till plats 20.</p>
+          <p>Exponeringen kan justeras med högst 15 procentenheter åt gången. Fem svaga stängningar ger 85 procents riktvärde. Vid samtidig nedgång över 10 procent från tidigare marknadstopp är riktvärdet 70 procent.</p>
+          <p>Högst tre nya innehav per sektor. Målvikt är ungefär 10 procent, med högst 20 procent vid planerat köp och 40 procent per sektor. En vinnare som har vuxit över 25 procent kan minskas för koncentrationsrisk.</p>
+          <a href="/momentum2-protocol">Strategi och dataregler →</a>
+        </article>
+      </section>
+      <section id="operations" data-panel hidden>
+        <div class="page-heading"><p class="eyebrow">SERVERKÖRNINGAR OCH KÄLLOR</p><h1>Drift som går att följa.</h1></div>
+        <article class="card"><h2>Automatisk körning</h2><dl id="run-status" class="facts"></dl></article>
+        <article class="card"><h2>Datakällor</h2><div id="sources"></div></article>
+        <article class="card"><h2>Tidigare portföljer</h2><div id="archives"></div><a href="/archive-20261130">Öppna den tidigare portföljvyn →</a></article>
+      </section>
+      <footer>MomentumCloud 2.0 · Fiktiv handel · Modell A är huvudportföljen</footer>
+    </main>
+  </div>
+</body>
+</html>
