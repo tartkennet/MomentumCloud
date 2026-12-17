@@ -23,31 +23,16 @@
         <h1>ROIC Sverige</h1>
         <p>En pilot på Sandvik över tre separata kvartal. Ett test av urval och handelssimulering, inte ett test av hela Stockholmsbörsen.</p>
       </div>
-      <section class="summary-grid" aria-label="Sammanfattning">
-        <article class="card"><span class="stat-number">1</span> bolag med verifierade underlag</article>
-        <article class="card"><span class="stat-number">1 av 3</span> gånger Sandvik klarade filtret</article>
-        <article class="card"><span class="stat-number">0 av 3</span> kvartal då piloten slog index</article>
-      </section>
       <section class="card" aria-labelledby="outcome">
-        <h2 id="outcome">Så gick piloten</h2>
-        <p>Varje rad börjar om med 25 000 kr i simulerat kapital. Högst 10 % får läggas i aktien. Resten ligger i kassa. Inga köp har lagts och inget körs automatiskt.</p>
-        <div class="table-wrap" role="region" aria-label="Resultat per kvartal" tabindex="0">
-          <table>
-            <thead><tr><th scope="col">Kvartal</th><th scope="col">Urval</th><th scope="col">Pilot efter kostnader</th><th scope="col">OMX Stockholm GI</th><th scope="col">Skillnad</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">Jul–sep 2024</th><td>11 st. Sandvik</td><td>+0,47 %</td><td>+3,70 %</td><td>−3,23 p.e.</td></tr>
-              <tr><th scope="row">Jul–sep 2025</th><td>Kassa</td><td>0,00 %</td><td>+3,49 %</td><td>−3,49 p.e.</td></tr>
-              <tr><th scope="row">Jul–sep 2026</th><td>Kassa</td><td>0,00 %</td><td>+2,64 %</td><td>−2,64 p.e.</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>Sandvik föll bort 2025 när både omsättning och rörelseresultat hade minskat. 2026 steg rörelseresultatet, men omsättningen sjönk fortfarande. Med dubbla handelskostnader blir pilotens första kvartal +0,41 %.</p>
+        <h2 id="outcome">Datakontroll pågår</h2>
+        <p>Det första Sandvik-testet var en teknisk kontroll. Avkastningssiffrorna visas inte medan vi kontrollerar villkoren för att använda kurs- och indexhistoriken i ett publicerat backtest.</p>
+        <p>Ingen svensk modell är färdigvaliderad. Det här är inte en aktiv portfölj och inga köp har lagts.</p>
       </section>
       <section class="card">
         <h2>Vad återstår?</h2>
         <ol>
           <li>Återskapa ett historiskt aktieurval per testdatum, utan att välja ut dagens överlevare i efterhand.</li>
-          <li>Kontrollera originalbokslut, aktieantal, dagskurser och bolagshändelser för hela urvalet. Gratis dagskurser för tidigare avnoterade bolag är den kvarvarande källluckan.</li>
+          <li>Kontrollera originalbokslut, aktieantal, dagskurser och bolagshändelser för hela urvalet. Användningsvillkoren för historiska kurser och index måste också vara verifierade.</li>
           <li>Köra om det frysta urvalet som en portfölj med upp till tio aktier, med utdelningar och kostnader, mot brett svenskt totalavkastningsindex.</li>
         </ol>
       </section>
