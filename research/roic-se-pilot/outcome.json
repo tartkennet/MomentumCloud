@@ -1,0 +1,64 @@
+[
+  {
+    "year": 2024,
+    "signal": "2024-06-28",
+    "start": "2024-07-01",
+    "end": "2024-09-30",
+    "report": "2024-03-13",
+    "roic": 14.0975,
+    "salesGrowth": 12.6163,
+    "ebitGrowth": 20.5787,
+    "fcfYield": 5.0456,
+    "failed": [],
+    "shares": 11,
+    "pilotReturn": 0.4652,
+    "indexReturn": 3.6988,
+    "difference": -3.2336,
+    "drawdown": -0.9071,
+    "capital": 25116.31,
+    "doubleCostsReturn": 0.4069
+  },
+  {
+    "year": 2025,
+    "signal": "2025-06-30",
+    "start": "2025-07-01",
+    "end": "2025-09-30",
+    "report": "2025-03-10",
+    "roic": 11.0391,
+    "salesGrowth": -2.8655,
+    "ebitGrowth": -17.8339,
+    "fcfYield": 5.7947,
+    "failed": [
+      "Omsättningen ska öka",
+      "Rörelseresultatet ska öka"
+    ],
+    "shares": 0,
+    "pilotReturn": 0.0,
+    "indexReturn": 3.4872,
+    "difference": -3.4872,
+    "drawdown": 0.0,
+    "capital": 25000.0,
+    "doubleCostsReturn": 0.0
+  },
+  {
+    "year": 2026,
+    "signal": "2026-06-30",
+    "start": "2026-07-01",
+    "end": "2026-09-30",
+    "report": "2026-03-10",
+    "roic": 12.6151,
+    "salesGrowth": -1.7888,
+    "ebitGrowth": 12.9696,
+    "fcfYield": 3.0664,
+    "failed": [
+      "Omsättningen ska öka"
+    ],
+    "shares": 0,
+    "pilotReturn": 0.0,
+    "indexReturn": 2.6429,
+    "difference": -2.6429,
+    "drawdown": 0.0,
+    "capital": 25000.0,
+    "doubleCostsReturn": 0.0
+  }
+]
