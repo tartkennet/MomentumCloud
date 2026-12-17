@@ -1,0 +1,43 @@
+name: ROIC USA read-only price feed check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/roic-usa-feed-check.yml']
+permissions: {}
+jobs:
+  price-entitlement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check existing Alpaca equity data read access
+        env:
+          APCA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY }}
+          APCA_API_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.error, urllib.parse, urllib.request
+          key=os.environ.get('APCA_API_KEY_ID')
+          secret=os.environ.get('APCA_API_SECRET_KEY')
+          if not key or not secret:
+              print('ROIC_FEED_CREDENTIALS_UNAVAILABLE')
+              raise SystemExit(0)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener=urllib.request.build_opener(NoRedirect())
+          for feed in ('sip','iex'):
+              p={'symbols':'SPY,MSFT','timeframe':'1Day','start':'2026-12-10','end':'2026-12-15','feed':feed,'adjustment':'raw','limit':20}
+              url='https://data.alpaca.markets/v2/stocks/bars?'+urllib.parse.urlencode(p)
+              q=urllib.request.Request(url,headers={'APCA-API-KEY-ID':key,'APCA-API-SECRET-KEY':secret})
+              try:
+                  with opener.open(q,timeout=12) as res:
+                      data=json.load(res)
+                  bars=data.get('bars') or {}
+                  ok=all(len(bars.get(symbol,()))>=3 and all(isinstance(b.get('v'),(int,float)) and b['v']>0 and b.get('c',0)>0 for b in bars[symbol]) for symbol in ('SPY','MSFT'))
+                  print(feed.upper(),'TWO_SYMBOL_HISTORY_OK' if ok else 'INCOMPLETE')
+              except urllib.error.HTTPError as e:
+                  print(feed.upper(),'HTTP_'+str(e.code))
+              except (OSError,ValueError,TypeError):
+                  print(feed.upper(),'REQUEST_FAILED')
+          PY
