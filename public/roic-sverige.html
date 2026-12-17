@@ -1,51 +1,67 @@
 <!doctype html>
-<html lang="sv">
+<html lang="sv" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ROIC Sverige · MomentumCloud</title>
+  <meta name="theme-color" content="#fcf6ed">
+  <title>Fiktiv depå · ROIC Sverige · MomentumCloud</title>
   <link rel="icon" href="/icon.svg">
   <link rel="stylesheet" href="/quality-earnings.css">
   <link rel="stylesheet" href="/momentum-app.css">
   <link rel="stylesheet" href="/momentum2.css">
+  <script src="/roic-usa.js" data-market="se" defer></script>
 </head>
 <body>
   <aside class="sidebar">
     <a class="brand" href="/">◈ MomentumCloud</a>
-    <nav aria-label="Forskning"><a href="/">Nya tester</a><a href="/roic-sverige" aria-current="page">ROIC Sverige</a></nav>
-    <div class="sidebar-foot"><span class="tag">HISTORISKT TEST</span><p>Sverige · SEK</p></div>
+    <nav aria-label="Forskning"><a href="/">Nya tester</a><a href="/roic-usa">ROIC USA</a><a href="/roic-sverige" aria-current="page">ROIC Sverige</a></nav>
+    <div class="sidebar-foot"><span class="tag">FIKTIV DEPÅ</span><p>Sverige · SEK</p></div>
   </aside>
   <div class="app-shell">
     <header><a href="/">← Nya tester</a><strong>MomentumCloud</strong></header>
     <main>
       <div class="page-heading">
-        <p class="eyebrow">FORSKNING · HISTORISKT TEST</p>
+        <p class="eyebrow">FRAMÅTTEST · INGA VERKLIGA ORDRAR</p>
         <h1>ROIC Sverige</h1>
-        <p>En pilot på Sandvik över tre separata kvartal. Ett test av urval och handelssimulering, inte ett test av hela Stockholmsbörsen.</p>
+        <p>Fiktiv svensk depå i kronor. Startar oberoende av USA när dagens data och användningsvillkor har verifierats.</p>
       </div>
-      <section class="card" aria-labelledby="outcome">
-        <h2 id="outcome">Datakontroll pågår</h2>
-        <p>Det första Sandvik-testet var en teknisk kontroll. Avkastningssiffrorna visas inte medan vi kontrollerar villkoren för att använda kurs- och indexhistoriken i ett publicerat backtest.</p>
-        <p>Ingen svensk modell är färdigvaliderad. Det här är inte en aktiv portfölj och inga köp har lagts.</p>
+      <section class="card status-card" aria-live="polite">
+        <h2 id="paper-status">Inväntar första verifierade urvalet</h2>
+        <p id="paper-note">Historiska testinnehav räknas inte som nya köp. Utveckling visas efter den första verifierade värderingen.</p>
+      </section>
+      <section class="summary-grid" aria-label="Depån i siffror">
+        <article class="card"><span class="stat-number" id="start-capital">25 000 kr</span>Fiktivt startkapital</article>
+        <article class="card"><span class="stat-number" id="value">Ingen värdering</span>Verifierat portföljvärde</article>
+        <article class="card"><span class="stat-number" id="return">Inte beräknad</span>Avkastning efter kostnader</article>
       </section>
       <section class="card">
-        <h2>Vad återstår?</h2>
-        <ol>
-          <li>Återskapa ett historiskt aktieurval per testdatum, utan att välja ut dagens överlevare i efterhand.</li>
-          <li>Kontrollera originalbokslut, aktieantal, dagskurser och bolagshändelser för hela urvalet. Användningsvillkoren för historiska kurser och index måste också vara verifierade.</li>
-          <li>Köra om det frysta urvalet som en portfölj med upp till tio aktier, med utdelningar och kostnader, mot brett svenskt totalavkastningsindex.</li>
-        </ol>
+        <h2>Innehav</h2><p id="positions-empty">Inga verifierade innehav ännu.</p>
+        <div class="table-wrap" id="positions-wrap" role="region" aria-label="Innehav" tabindex="0" hidden>
+          <table><thead><tr><th scope="col">Aktie</th><th scope="col">Antal</th><th scope="col">Kostnad</th><th scope="col">Senast värderat</th><th scope="col">Värde</th><th scope="col">Resultat</th></tr></thead><tbody id="positions"></tbody></table>
+        </div>
       </section>
       <section class="card">
-        <h2>Metod och källor</h2>
-        <p>Föregående års publicerade bokslut, ROIC minst 10 %, positiv tillväxt i omsättning och rörelseresultat, positiv vinst och fritt kassaflöde samt skuld/eget kapital högst 1,5. Börsvärde minst 10 mdkr, kurs minst 50 kr och i snitt minst 50 mkr i dagsomsättning under 20 dagar.</p>
-        <p>Köp på nästa handelsdags stängningskurs för att matcha indexets mättid. Courtage 0,25 % (minst 1 kr) och antagen kurseffekt 0,05 % åt båda håll. Inga kontoskatter. Testet rangordnar inte aktier och är inte ett underlag för verkliga köp.</p>
-        <ul>
-          <li><a href="https://www.nasdaq.com/european-market-activity/shares/sand?id=TX316">Nasdaq: Sandviks historiska kurser</a></li>
-          <li>Sandviks årsredovisningar: <a href="https://www.annualreport.sandvik/en/2023/">2023</a>, <a href="https://www.annualreport.sandvik/en/2024/">2024</a>, <a href="https://www.annualreport.sandvik/en/2025/">2025</a></li>
-          <li><a href="https://fred.stlouisfed.org/data/NASDAQOMXSGI">FRED: OMX Stockholm Gross Index, inklusive utdelningar</a></li>
-        </ul>
+        <h2>Fiktiva affärer</h2><p id="trades-empty">Inga köp eller försäljningar registrerade.</p>
+        <div class="table-wrap" id="trades-wrap" role="region" aria-label="Fiktiva affärer" tabindex="0" hidden>
+          <table><thead><tr><th scope="col">Handelsdag</th><th scope="col">Aktie</th><th scope="col">Affär</th><th scope="col">Antal</th><th scope="col">Simulerat belopp</th><th scope="col">Kostnader</th></tr></thead><tbody id="trades"></tbody></table>
+        </div>
       </section>
+      <section class="card">
+        <h2>Utveckling över tid</h2><p id="history-empty">Saknade kurser visas inte som noll eller som oförändrade.</p>
+        <div class="table-wrap" id="history-wrap" role="region" aria-label="Utveckling över tid" tabindex="0" hidden>
+          <table><thead><tr><th scope="col">Senaste handelsdagar</th><th scope="col">Värde</th><th scope="col">Avkastning</th><th scope="col">OMXSGI i SEK</th></tr></thead><tbody id="history"></tbody></table>
+        </div>
+      </section>
+      <details class="card">
+        <summary>Regler för framåttestet</summary>
+        <p>Det första verifierade urvalet låses före handelsdagen. Fiktiva köp tidigast på nästa ordinarie stängningskurs. Inga köp hämtas från ett historiskt test.</p>
+        <p>Högst tio innehav i hela aktier. Kontrollerad positiv nettovinst, omsättnings- och rörelseresultattillväxt, fritt kassaflöde, ROIC och skuld. Ombalansering halvårsvis. Simulerat courtage och kurseffekt dras av. Ingen valutaväxling i den svenska depån.</p>
+        <p>Inga verkliga pengar används. <a href="/roic-usa">ROIC USA</a> är en separat depå med egen start.</p>
+      </details>
+      <details class="card">
+        <summary>Separat historiskt test</summary>
+        <p>Det första Sandvik-testet var en teknisk kontroll. Historiska siffror visas inte utan bekräftat tillstånd. Det historiska testet krävs inte för att starta det nya framåttestet, men framåttestet behöver en egen tillåten datakälla.</p>
+      </details>
     </main>
   </div>
 </body>
