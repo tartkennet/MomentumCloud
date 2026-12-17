@@ -1,6 +1,6 @@
 'use strict';
 const sweden=document.currentScript?.dataset.market==='se';
-const config=sweden?{slug:'roic-sverige',version:'roic-se-strict-direct-v1'}:{slug:'roic-usa',version:'roic-us-strict-direct-2027-v1'};
+const config=sweden?{endpoint:'/api/roic-usa?market=se',version:'roic-se-strict-direct-v1'}:{endpoint:'/api/roic-usa',version:'roic-us-strict-direct-2027-v1'};
 const money=new Intl.NumberFormat('sv-SE',{style:'currency',currency:'SEK',maximumFractionDigits:0});
 const percent=new Intl.NumberFormat('sv-SE',{style:'percent',signDisplay:'exceptZero',maximumFractionDigits:2});
 const nFmt=new Intl.NumberFormat('sv-SE');
@@ -21,7 +21,7 @@ function displayRows(id,rows){
 }
 async function render(){
  try{
-  const request=await fetch('/api/'+config.slug,{cache:'no-store',credentials:'same-origin'});
+  const request=await fetch(config.endpoint,{cache:'no-store',credentials:'same-origin'});
   const data=await request.json();
   if(data.status==='AWAITING_FIRST_SIGNAL')return;
   if(!request.ok||data.version!==config.version||data.mode!=='PAPER_ONLY'||data.broker_orders_enabled!==false||data.status!=='VERIFIED_JOURNAL')throw Error('Not verified');

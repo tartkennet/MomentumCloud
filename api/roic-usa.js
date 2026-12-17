@@ -62,7 +62,9 @@ function journalHandler(market='US'){
   }
   };
 }
-module.exports=journalHandler();
+const usHandler=journalHandler();
+const seHandler=journalHandler('SE');
+module.exports=(req,res)=>req.query?.market==='se'?seHandler(req,res):usHandler(req,res);
 module.exports.journalHandler=journalHandler;
 module.exports.SE_VERSION=SE_VERSION;
 module.exports.validate=validate;
