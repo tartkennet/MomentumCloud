@@ -10,20 +10,24 @@ assets={
 'benchmark':('research_durable_48132786623_research-benchmark-levels.sealed','be3484059b5c5566240ade8a63b200c322de05104b978f6ef21288dcc70ab000')}
 for k,(asset,sha) in assets.items():
  try:
-  f=root/asset;subprocess.run(['gh','release','download','momentum2-paper-inputs-v1','--pattern',asset,'--output',str(f)],check=True,capture_output=True,timeout=160)
+  f=root/asset
+  rr=subprocess.run(['gh','release','view','momentum2-paper-inputs-v1','--json','tagName,assets','--repo','tartkennet/MomentumCloud'],capture_output=True,text=True,timeout=40)
+  if k=='quotes':
+   print('RELEASE_VIEW',rr.returncode,rr.stderr[:500] if rr.returncode else [(a['name'],a.get('size')) for a in json.loads(rr.stdout)['assets'] if 'research_durable' in a['name']],flush=True)
+  subprocess.run(['gh','release','download','momentum2-paper-inputs-v1','--pattern',asset,'--output',str(f),'--repo','tartkennet/MomentumCloud'],check=True,capture_output=True,timeout=160)
   assert hashlib.sha256(f.read_bytes()).hexdigest()==sha;out=root/k;out.mkdir();transfer('unseal',out,f)
   files=list(out.rglob('*'));print('ARCHIVE',k,len(files),[str(x.relative_to(out)) for x in files if x.is_file()][:4],flush=True)
   if k=='identity':
    x=json.loads((out/'mapping.json').read_text());print('IDENTITY_FIELDS',list(x),list(next(iter(x['references'].values()))),flush=True)
- except Exception as e: print('ARCHIVE_ERROR',k,type(e).__name__,flush=True)
-s=requests.Session();s.headers['User-Agent']='MomentumCloud independent financial research (https://github.com/tartkennet/MomentumCloud)'
-for y in range(2020,2026):
+ except Exception as e: print('ARCHIVE_ERROR',k,type(e).__name__,getattr(e,'stderr',b'')[:400] if isinstance(e,subprocess.CalledProcessError) else str(e)[:200],flush=True)
+s=requests.Session()
+s.headers['User-Agent']='MomentumCloud independent financial research (https://github.com/tartkennet/MomentumCloud)'
+for k,(asset,sha) in assets.items():
+ if (root/k).exists():continue
  try:
-  r=s.get('https://filings.xbrl.org/indexes/filings-'+str(y)+'.json',timeout=40);print('INDEX',y,r.status_code,len(r.content),flush=True)
+  r=s.get('https://github.com/tartkennet/MomentumCloud/releases/download/momentum2-paper-inputs-v1/'+asset,timeout=90)
+  print('DIRECT',k,r.status_code,len(r.content),flush=True)
   if r.ok:
-   data=r.json();print('INDEX_SHAPE',y,type(data).__name__,list(data)[:4] if isinstance(data,dict) else list(data[0]),flush=True)
-   if y==2021:print('FIRST_ENTRY_SHAPE',str(data[0] if isinstance(data,list) else next(iter(data.values())))[:3500],flush=True)
- except Exception as e: print('INDEX_ERROR',y,type(e).__name__,flush=True)
-try:
- r=s.get('https://filings.xbrl.org/api/filings',params={'filter[country]':'SE','page[size]':3},timeout=30);print('API',r.status_code,r.text[:7500],flush=True)
-except Exception as e:print('API_ERROR',type(e).__name__,flush=True)
+   f=root/asset;f.write_bytes(r.content);assert hashlib.sha256(f.read_bytes()).hexdigest()==sha;out=root/k;out.mkdir();transfer('unseal',out,f)
+   print('FILES',k,[str(p.relative_to(out)) for p in out.rglob('*') if p.is_file()][:6],flush=True)
+ except Exception as e:print('DIRECT_ERROR',k,type(e).__name__,flush=True)
