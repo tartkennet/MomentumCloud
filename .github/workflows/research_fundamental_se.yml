@@ -1,0 +1,27 @@
+name: Swedish fundamental research (isolated)
+on:
+  push:
+    branches: [research-fundamental-se-20261217]
+    paths: [.github/workflows/research_fundamental_se.yml, research_fundamental_se_probe.py, research_fundamental_se_replay.py]
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests pandas numpy exchange-calendars
+      - name: Evaluate historical input sources and replay only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+        run: |
+          if [ -f research_fundamental_se_replay.py ]; then
+            python -u research_fundamental_se_replay.py
+          else
+            python -u research_fundamental_se_probe.py
+          fi
