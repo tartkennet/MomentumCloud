@@ -3,7 +3,8 @@
 // Consume independently verified manifests. Unit tests use a wholly synthetic fixture, never app data.
 const {VERSION,validate}=require('../api/roic-usa');
 const crypto=require('node:crypto'),zlib=require('node:zlib');
-const START=25000, SIGNAL='2027-01-04', FILL='2027-01-05';
+const {isFrozenBeforeFill}=require('../lib/roic-launch-calendar');
+const START=25000;
 const fields=['close_usd','adv20_usd','mcap_usd','roic','leverage','revenue_growth','ebit_growth','net_income','fcf','fcf_yield'];
 const symbol=t=>typeof t==='string' && /^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(t);
 const finite=Number.isFinite;
@@ -11,8 +12,9 @@ const positive=x=>finite(x)&&x>0;
 const date=t=>typeof t==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(t)&&finite(Date.parse(t))&&new Date(t).toISOString().slice(0,10)===t;
 function ensure(x,message){if(!x)throw Error(message)}
 function choose(doc){
-  ensure(doc?.version===VERSION&&doc.mode==='PAPER_ONLY'&&doc.broker_orders_enabled===false&&doc.signal_day===SIGNAL&&doc.fill_day===FILL&&doc.sip===true&&doc.rights_confirmed_for_private_derived_use===true&&doc.source_verified===true&&doc.all_universe_reconciled===true&&positive(doc.signal_fx),'UNVERIFIED_FORMATION');
+  ensure(doc?.version===VERSION&&doc.mode==='PAPER_ONLY'&&doc.broker_orders_enabled===false&&isFrozenBeforeFill(doc)&&doc.sip===true&&doc.rights_confirmed_for_private_derived_use===true&&doc.source_verified===true&&doc.all_universe_reconciled===true&&positive(doc.signal_fx),'UNVERIFIED_FORMATION');
   ensure(Array.isArray(doc.rows)&&Number.isSafeInteger(doc.declared_universe_count)&&doc.declared_universe_count>=10&&doc.declared_universe_count===doc.rows.length,'UNIVERSE_NOT_RECONCILED');
+  const SIGNAL=doc.signal_day;
   let seen=new Set(), candidates=[];
   for(const r of doc.rows){
     ensure(r&&symbol(r.ticker)&&!seen.has(r.ticker)&&r.verified===true,'UNVERIFIED_OR_DUPLICATE_INSTRUMENT');
@@ -39,6 +41,7 @@ function choose(doc){
 }
 function createFirstJournal(doc,manifest){
   const ranked=choose(doc);
+  const FILL=doc.fill_day;
   ensure(ranked.length>0&&positive(doc.open_fx)&&positive(doc.close_fx)&&Array.isArray(doc.fills),'NO_VERIFIED_FILLS');
   const map=new Map(doc.fills.map(f=>[f.ticker,f]));
   ensure(map.size===doc.fills.length,'DUPLICATE_FILL_INPUT');

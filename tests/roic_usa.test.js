@@ -26,7 +26,7 @@ const crypto=require('node:crypto');
 const {decryptEnvelope}=require('../api/momentum2');
 function synthetic(){
  const rows=Array.from({length:10},(_,i)=>({ticker:'Z'+i,sic:String(30+i)+'00',verified:true,filed_day:'2026-03-01',close_usd:50,adv20_usd:1e7,mcap_usd:2e9,roic:.2,leverage:.45,revenue_growth:.1,ebit_growth:.2,net_income:1e7,fcf:1e7,fcf_yield:.005}));
- return {version:api.VERSION,mode:'PAPER_ONLY',broker_orders_enabled:false,source_verified:true,rights_confirmed_for_private_derived_use:true,sip:true,all_universe_reconciled:true,signal_day:'2027-01-04',fill_day:'2027-01-05',declared_universe_count:10,rows,fills:rows.map(r=>({ticker:r.ticker,day:'2027-01-05',verified:true,open_usd:52,close_usd:53})),signal_fx:10,open_fx:10,close_fx:10};
+ return {version:api.VERSION,mode:'PAPER_ONLY',broker_orders_enabled:false,source_verified:true,rights_confirmed_for_private_derived_use:true,sip:true,all_universe_reconciled:true,signal_day:'2027-01-04',signal_frozen_at:'2027-01-04T22:00:01.000Z',fill_day:'2027-01-05',declared_universe_count:10,rows,fills:rows.map(r=>({ticker:r.ticker,day:'2027-01-05',verified:true,open_usd:52,close_usd:53})),signal_fx:10,open_fx:10,close_fx:10};
 }
 test('first synthetic paper fill round trips as private journal without real orders',()=>{
  const p=engine.createFirstJournal(synthetic(),manifest);
@@ -46,4 +46,19 @@ test('first fill rejects missing data, IEX, wrong calendar, late filing and dupl
  assert.throws(()=>engine.createFirstJournal(late,manifest),/LATE/);
  const dup=synthetic();dup.rows[0].ticker=dup.rows[1].ticker;
  assert.throws(()=>engine.createFirstJournal(dup,manifest),/DUPLICATE/);
+});
+
+test('December pilot can start but rejects weekend fills and hindsight snapshots',()=>{
+ const d={...synthetic(),signal_day:'2026-12-18',fill_day:'2026-12-21',signal_frozen_at:'2026-12-18T21:45:00.000Z'};
+ d.fills=d.fills.map(f=>({...f,day:d.fill_day}));
+ assert.equal(engine.createFirstJournal(d,manifest).trades[0].day,'2026-12-21');
+ assert.throws(()=>engine.choose({...d,fill_day:'2026-12-19'}),/UNVERIFIED/);
+ assert.throws(()=>engine.choose({...d,signal_frozen_at:'2026-12-21T14:30:00.000Z'}),/UNVERIFIED/);
+ assert.equal(require('../lib/roic-launch-calendar').nextSession('2026-12-24'),'2026-12-28');
+});
+test('Sweden uses a different journal version and verified feed',()=>{
+ const se={...make(),version:api.SE_VERSION,feed:'XSTO_VERIFIED'};
+ assert.equal(api.validate(se,manifest,'2027-01-06','SE').version,api.SE_VERSION);
+ assert.throws(()=>api.validate(se,manifest,'2027-01-06'),/INVALID/);
+ assert.throws(()=>api.validate({...se,feed:'SIP'},manifest,'2027-01-06','SE'),/INVALID/);
 });
