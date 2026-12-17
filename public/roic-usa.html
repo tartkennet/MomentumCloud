@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="sv" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fcf6ed">
+  <title>Fiktiv depå · ROIC USA · MomentumCloud</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/quality-earnings.css">
+  <link rel="stylesheet" href="/momentum-app.css">
+  <link rel="stylesheet" href="/momentum2.css">
+  <script src="/roic-usa.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/">◈ MomentumCloud</a>
+    <nav aria-label="Forskning"><a href="/">Nya tester</a><a href="/roic-usa" aria-current="page">ROIC USA</a><a href="/roic-sverige">ROIC Sverige</a></nav>
+    <div class="sidebar-foot"><span class="tag">FIKTIV DEPÅ</span><p>USA · SEK</p></div>
+  </aside>
+  <div class="app-shell">
+    <header><a href="/">← Nya tester</a><strong>MomentumCloud</strong></header>
+    <main>
+      <div class="page-heading">
+        <p class="eyebrow">FRAMÅTTEST · INGA VERKLIGA ORDRAR</p>
+        <h1>ROIC USA</h1>
+        <p>Strikt ROIC med verifierad skuld. Urvalet görs på bolagssiffror, utan tekniskt köpfilter.</p>
+      </div>
+      <section class="card status-card" aria-live="polite">
+        <h2 id="paper-status">Inväntar första verifierade urvalet</h2>
+        <p id="paper-note">Historiska testinnehav räknas inte som nya köp. Utveckling visas efter den första verifierade värderingen.</p>
+      </section>
+      <section class="summary-grid" aria-label="Depån i siffror">
+        <article class="card"><span class="stat-number" id="start-capital">25 000 kr</span>Fiktivt startkapital</article>
+        <article class="card"><span class="stat-number" id="value">Ingen värdering</span>Verifierat portföljvärde</article>
+        <article class="card"><span class="stat-number" id="return">Inte beräknad</span>Avkastning efter kostnader</article>
+      </section>
+      <section class="card">
+        <h2>Innehav</h2><p id="positions-empty">Inga verifierade innehav ännu.</p>
+        <div class="table-wrap" id="positions-wrap" role="region" aria-label="Innehav" tabindex="0" hidden>
+          <table><thead><tr><th scope="col">Aktie</th><th scope="col">Antal</th><th scope="col">Kostnad</th><th scope="col">Senast värderat</th><th scope="col">Värde</th><th scope="col">Resultat</th></tr></thead><tbody id="positions"></tbody></table>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Fiktiva affärer</h2><p id="trades-empty">Inga köp eller försäljningar registrerade.</p>
+        <div class="table-wrap" id="trades-wrap" role="region" aria-label="Fiktiva affärer" tabindex="0" hidden>
+          <table><thead><tr><th scope="col">Handelsdag</th><th scope="col">Aktie</th><th scope="col">Affär</th><th scope="col">Antal</th><th scope="col">Simulerat belopp</th><th scope="col">Kostnader</th></tr></thead><tbody id="trades"></tbody></table>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Utveckling över tid</h2><p id="history-empty">Saknade kurser visas inte som noll eller som oförändrade.</p>
+        <div class="table-wrap" id="history-wrap" role="region" aria-label="Utveckling över tid" tabindex="0" hidden>
+          <table><thead><tr><th scope="col">Senaste handelsdagar</th><th scope="col">Värde</th><th scope="col">Avkastning</th><th scope="col">SPY i SEK</th></tr></thead><tbody id="history"></tbody></table>
+        </div>
+      </section>
+      <details class="card">
+        <summary>Regler för framåttestet</summary>
+        <p>Första planerade ordinarie urval: 4 januari 2027 efter amerikansk stängning. Fiktiva köp tidigast vid nästa ordinarie öppning och endast om datakontrollerna passerar. Portföljen påbörjas inte med aktier ur backtestet.</p>
+        <p>Högst tio innehav i hela aktier. Kontrollerad positiv nettovinst, omsättnings- och rörelseresultattillväxt, fritt kassaflöde, ROIC och skuld. Ombalansering halvårsvis. Simulerat courtage, valuta och kurseffekt dras av.</p>
+        <p>Inga verkliga pengar används. <a href="/roic-sverige">ROIC Sverige</a> är separat och väntar på verifierat dataunderlag och tillstånd.</p>
+      </details>
+    </main>
+  </div>
+</body>
+</html>
