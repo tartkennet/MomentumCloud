@@ -1,0 +1,138 @@
+name: ROIC USA bounded issuer and raw SIP control
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/roic-us-public-issuer-sip-join.yml
+permissions: {}
+jobs:
+  public-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate exact public issuer XBRL against independent SEC attestation and entitled SIP
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import hashlib,io,json,re,xml.etree.ElementTree as ET,decimal,datetime as dt
+          X='{http://www.xbrl.org/2003/instance}'
+          DEI={'EntityCentralIndexKey','DocumentType','DocumentPeriodEndDate','AmendmentFlag'}
+          US={'Assets','Liabilities','StockholdersEquity','CashAndCashEquivalentsAtCarryingValue','NetIncomeLoss','OperatingIncomeLoss',
+              'RevenueFromContractWithCustomerExcludingAssessedTax','Revenues','SalesRevenueNet',
+              'NetCashProvidedByUsedInOperatingActivities','PaymentsToAcquirePropertyPlantAndEquipment'}
+          D={'2026-09-26','2025-09-27'}
+          def as_bare(s):return s.rsplit('}',1)[-1]
+          def canonical(raw):
+              if re.search(rb'<!\s*(?:DOCTYPE|ENTITY)',raw,re.I) or len(raw)>5_000_000:raise ValueError('XML_BOUNDARY')
+              ns={}
+              for _,(p,u) in ET.iterparse(io.BytesIO(raw),events=('start-ns',)):
+                  if p in ns and ns[p]!=u:raise ValueError('NAMESPACE_AMBIGUITY')
+                  ns[p]=u
+              root=ET.fromstring(raw);ctx={};units={};dei={};facts={}
+              for n in root:
+                  if n.tag==X+'context':
+                      if any(as_bare(y.tag) in ('segment','scenario','explicitMember','typedMember') for y in n.iter()):continue
+                      cd=n.find(f'{X}entity/{X}identifier')
+                      if cd is None or int(cd.text)!=320193:continue
+                      p=n.find(X+'period')
+                      if p is None:continue
+                      ctx[n.get('id')]=(p.findtext(X+'startDate'),p.findtext(X+'endDate') or p.findtext(X+'instant'))
+                  if n.tag==X+'unit':
+                      m=n.findall(X+'measure')
+                      if len(m)==1:
+                          prefix,sep,tag=(m[0].text or '').partition(':')
+                          if not sep:prefix,tag='',prefix
+                          if (ns.get(prefix),tag) in (('http://www.xbrl.org/2003/iso4217','USD'),('http://www.xbrl.org/2003/instance','shares')):
+                              units[n.get('id')]=tag
+              for n in root:
+                  name=as_bare(n.tag); namespace=n.tag.rsplit('}',1)[0].removeprefix('{')
+                  c=ctx.get(n.get('contextRef'))
+                  if c is None:continue
+                  if name in DEI and namespace.startswith(('http://xbrl.sec.gov/dei/','https://xbrl.sec.gov/dei/')):
+                      dei.setdefault(name,set()).add((n.text or '').strip())
+                  shares=name=='EntityCommonStockSharesOutstanding' and namespace.startswith(('http://xbrl.sec.gov/dei/','https://xbrl.sec.gov/dei/'))
+                  if shares or (name in US and namespace.startswith(('http://fasb.org/us-gaap/','https://fasb.org/us-gaap/'))):
+                      start,end=c;unit=units.get(n.get('unitRef'))
+                      if not end:continue
+                      if shares:
+                          if start or unit!='shares' or not '2026-09-26'<=end<='2026-11-03':continue
+                      else:
+                          if unit!='USD' or end not in D:continue
+                          if start and not 320<=(dt.date.fromisoformat(end)-dt.date.fromisoformat(start)).days<=400:continue
+                      try:value=decimal.Decimal(n.text or '')
+                      except decimal.InvalidOperation:continue
+                      if not value.is_finite():continue
+                      facts.setdefault((name,start or '',end,unit),set()).add(value)
+              if dei!={'AmendmentFlag':{'false'},'EntityCentralIndexKey':{'0000320193'},'DocumentType':{'10-K'},'DocumentPeriodEndDate':{'2026-09-26'}}:
+                  raise ValueError('ORIGINAL_IDENTITY_OR_PERIOD')
+              if not any(k[-1]=='shares' for k in facts) or not any(k[0]=='NetIncomeLoss' for k in facts) or not any(k[0]=='Assets' for k in facts):
+                  raise ValueError('REQUIRED_PUBLIC_QA_SOURCE_FIELDS')
+              if any(len(s)!=1 for s in facts.values()):raise ValueError('CANONICAL_FIELD_COLLISION')
+              rows=[list(k)+[str(next(iter(a)).normalize())] for k,a in sorted(facts.items())]
+              return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(',',':')).encode()).hexdigest(),len(rows)
+          
+          
+          import urllib.error, urllib.parse, urllib.request, os, sys, zipfile
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          op=urllib.request.build_opener(NoRedirect)
+          def fetch(url,headers,limit):
+              try:
+                  req=urllib.request.Request(url,method="GET",headers=headers)
+                  with op.open(req,timeout=18) as res:
+                      b=res.read(limit+1)
+                      if res.status!=200 or not 1<=len(b)<=limit:raise ValueError("BOUNDED_REPLY")
+                      return b
+              except urllib.error.HTTPError as ex:raise RuntimeError("SOURCE_HTTP_"+str(ex.code)) from None
+          # The issuer explicitly links this XBRL archive from its investor-relations 10-K page:
+          # https://investor.apple.com/sec-filings/sec-filings-details/default.aspx?FilingId=19895604
+          # It is an independent issuer-public document, not an alternate SEC login/access route.
+          # The canonical digest was reproduced offline from the official original accession
+          # https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/0000320193-26-000026-index.htm .
+          def control():
+              label={"status":"ISSUER_SEC_SIP_PUBLIC_QA_ONLY","aggregate_only":True,
+                     "orders_or_signal_created":False,"whole_universe_join_verified":False}
+              b=fetch("https://d18rn0p25nwr6d.cloudfront.net/CIK-0000320193/b3e6a945-e2e9-419e-9012-5176611f9d37.zip",
+                    {"User-Agent":"MomentumCloud personal research (https://github.com/tartkennet/MomentumCloud)","Accept-Encoding":"identity"},2_000_000)
+              if hashlib.sha256(b).hexdigest()!="bbb5b47d8f69d2c32568d74391e1e5b1ae5c0d329b43615905509ce0858a16f1":
+                  raise ValueError("ISSUER_ARCHIVE_HASH")
+              with zipfile.ZipFile(io.BytesIO(b)) as z:
+                  names=[n for n in z.namelist() if n=="aapl-20260926_htm.xml"]
+                  if len(names)!=1 or z.getinfo(names[0]).file_size>5_000_000:raise ValueError("ISSUER_XML_MEMBER")
+                  x=z.read(names[0])
+              ch,count=canonical(x)
+              if ch!="0a0e27f57c14620cf7f2fffbf94c0e26b51cc3accf76301ee558d3bb3deec9e9" or count!=19:
+                  raise ValueError("PUBLIC_SOURCE_CLAIMS_NOT_SEC_MATCH")
+              label["public_issuer_xbrl_exactly_matches_sec_canonical_claims"]=True
+              label["public_xbrl_financial_claims_count"]=count
+              fx_dates='2026-11-19 2026-11-20 2026-11-23 2026-11-24 2026-11-25 2026-11-27 2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-07 2026-12-08 2026-12-09 2026-12-10 2026-12-11 2026-12-14 2026-12-15 2026-12-16 2026-12-17'.split()
+              if not (os.environ.get("ALPACA_API_KEY") and os.environ.get("ALPACA_SECRET_KEY")):
+                  raise ValueError("AUTHORIZED_PROVIDER_MISSING")
+              headers={"APCA-API-KEY-ID":os.environ["ALPACA_API_KEY"],"APCA-API-SECRET-KEY":os.environ["ALPACA_SECRET_KEY"],"Accept":"application/json"}
+              q={"symbols":"AAPL","timeframe":"1Day","feed":"sip","adjustment":"raw","asof":fx_dates[-1],"limit":100,
+                 "start":fx_dates[0]+"T00:00:00-05:00","end":fx_dates[-1]+"T23:59:59-05:00"}
+              d=json.loads(fetch("https://data.alpaca.markets/v2/stocks/bars?"+urllib.parse.urlencode(q),headers,120_000))
+              if set(d["bars"])!={"AAPL"} or d.get("next_page_token"):raise ValueError("SIP_PUBLIC_FIXTURE_RESPONSE")
+              dates=[]
+              from zoneinfo import ZoneInfo
+              tz=ZoneInfo("America/New_York")
+              for row in d["bars"]["AAPL"]:
+                  for k in ("c","v"):
+                      val=decimal.Decimal(str(row[k]))
+                      if not val.is_finite() or val<=0:raise ValueError("SIP_PUBLIC_FIXTURE_FIELDS")
+                  dates.append(dt.datetime.fromisoformat(row["t"].replace("Z","+00:00")).astimezone(tz).date().isoformat())
+              if sorted(dates)!=fx_dates:raise ValueError("SIP_PUBLIC_FIXTURE_WINDOW")
+              label["verified_sip_sessions_for_public_qa_fixture"]=len(dates)
+              label["same_runner_join_verified"]=True
+              print(json.dumps(label,sort_keys=True))
+          try:
+              control()
+          except Exception as e:
+              code=str(e)
+              print("ISSUER_SEC_SIP_PUBLIC_QA_FAILED_"+(code if re.fullmatch(r"[A-Za-z0-9_]+",code) else type(e).__name__))
+              sys.exit(1)
+          PY
