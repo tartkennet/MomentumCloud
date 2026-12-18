@@ -9,6 +9,7 @@ import datetime as dt
 from decimal import Decimal, InvalidOperation
 import hashlib
 import io
+from html.parser import HTMLParser
 import re
 from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
@@ -64,6 +65,28 @@ def secure_parse(raw):
     except ET.ParseError as exc:raise Unresolved('XML_PARSE') from exc
     if tree.tag!=X+'xbrl':raise Unresolved('NOT_EXTRACTED_INSTANCE')
     return tree,names
+
+
+class RenderedTables(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tables=[];self.stack=[]
+    def handle_starttag(self,t,a):
+        if t=='table':self.stack.append(([],None,None))
+        if not self.stack:return
+        out,row,cell=self.stack[-1]
+        if t=='tr':self.stack[-1]=(out,[],None)
+        elif t in ('td','th') and row is not None:self.stack[-1]=(out,row,[])
+    def handle_data(self,d):
+        if self.stack and self.stack[-1][2] is not None:self.stack[-1][2].append(d)
+    def handle_endtag(self,t):
+        if not self.stack:return
+        out,row,cell=self.stack[-1]
+        if t in ('td','th') and row is not None and cell is not None:
+            row.append(' '.join(''.join(cell).split()));self.stack[-1]=(out,row,None)
+        elif t=='tr' and row is not None:
+            out.append(row);self.stack[-1]=(out,None,None)
+        elif t=='table':self.tables.append(self.stack.pop()[0])
 
 class Statement:
     def __init__(self,raw,receipt,signal_day):
@@ -142,7 +165,51 @@ class Statement:
         v=next(iter(vs))
         if v<0 or v>Decimal('1000000000000000'):raise Unresolved('NEGATIVE_OR_IMPLAUSIBLE_DEBT')
         return v
-    def values(self,period,plan=None):
+
+    def explicit_zero(self,tag,period,plan,rendered_sources):
+        if period!=self.prior.isoformat():
+            raise Unresolved('ONLY_REVIEWED_COMPARATIVE_ZERO_SUPPORTED')
+        candidates=[r for r in plan.get('explicit_zero_cells',[]) if r.get('tag')==tag and r.get('period')==period]
+        if len(candidates)!=1:raise Unresolved('MISSING_OR_AMBIGUOUS_ZERO_CELL_EVIDENCE')
+        proof=candidates[0]; url=proof.get('url',''); parsed=urlparse(url); raw=rendered_sources.get(url)
+        fname=parsed.path.removeprefix(self.path) if parsed.path.startswith(self.path) else ''
+        if parsed.scheme!='https' or parsed.netloc!='www.sec.gov' or parsed.query or parsed.fragment or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*\.htm',fname):
+            raise Unresolved('ZERO_SOURCE_NOT_SAME_ACCESSION')
+        sha=proof.get('sha256','')
+        if not isinstance(raw,bytes) or not 1<=len(raw)<=30_000_000 or not isinstance(sha,str) or not HASH.fullmatch(sha) or hashlib.sha256(raw).hexdigest()!=sha:
+            raise Unresolved('ZERO_SOURCE_HASH_MISMATCH')
+        if proof.get('display_unit')!='USD' or (self.period.month,self.period.day)!=(self.prior.month,self.prior.day):
+            raise Unresolved('ZERO_TABLE_UNIT_OR_PERIOD')
+        label=proof.get('row_label')
+        if not isinstance(label,str) or not label or len(label)>200:raise Unresolved('ZERO_ROW_LABEL')
+        cross=self.single(tag,self.period.isoformat())
+        if cross<=0:raise Unresolved('MISSING_NONZERO_COMPANION')
+        pretty=self.period.strftime('%B')+' '+str(self.period.day)
+        pretty=pretty.casefold()
+        headers=[str(self.period.year),str(self.prior.year)]
+        def clean_row(row):return [v for v in row if v not in ('',chr(36))]
+        parser=RenderedTables()
+        try:parser.feed(raw.decode('utf-8-sig'));parser.close()
+        except (UnicodeError,ValueError) as e:raise Unresolved('ZERO_TABLE_PARSE') from e
+        matched=[]
+        for t in parser.tables:
+            c=[clean_row(r) for r in t]
+            for i,r in enumerate(c):
+                if not r or r[0]!=label:continue
+                previous=c[:i]
+                if not any(z==headers for z in previous) or not any(pretty==v.rstrip(',').casefold() for z in previous for v in z):
+                    continue
+                matched.append(r)
+        if len(matched)!=1 or len(matched[0])!=3:
+            raise Unresolved('ZERO_ROW_NOT_UNIQUE_OR_WRONG_DATES')
+        _,a,b=matched[0]
+        if not re.fullmatch(r'\d+(?:,\d{3})*(?:\.\d+)?',a) or Decimal(a.replace(',',''))!=cross:
+            raise Unresolved('ZERO_COMPANION_MISMATCH')
+        if b not in {'—','–','-','0','0.0','0.00'}:
+            raise Unresolved('NO_EXPLICIT_ZERO_CELL')
+        return Decimal(0)
+
+    def values(self,period,plan=None,rendered_sources=None):
         aggregate=self.gaap(INCLUSIVE,period)
         if aggregate and len(set(aggregate.values()))!=1:raise Unresolved('CONFLICTING_INCLUSIVE_TOTALS')
         if plan is None:
@@ -186,16 +253,24 @@ class Statement:
             if leases or any(financial.values()) or not evidence.get('explicit_absence_verified'):
                 raise Unresolved('ZERO_LEASE_NOT_PROVEN')
         else:raise Unresolved('LEASE_SCOPE_UNRESOLVED')
-        obs={tag:self.single(tag,period) for tag in tags}
+        obs={}
+        for tag in tags:
+            if self.facts.get((tag,period)):
+                obs[tag]=self.single(tag,period)
+            elif any(zero.get('tag')==tag and zero.get('period')==period for zero in plan.get('explicit_zero_cells',[])):
+                obs[tag]=self.explicit_zero(tag,period,plan,rendered_sources or {})
+            else:
+                obs[tag]=self.single(tag,period)
         total=sum(obs.values(),Decimal(0))
         if aggregate and next(iter(aggregate.values()))!=total:
             raise Unresolved('COMPONENTS_DISAGREE_WITH_INCLUSIVE_TOTAL')
         return total,obs
-    def resolve(self,plan=None):
+    def resolve(self,plan=None,rendered_sources=None):
         record={}
         for d in (self.period,self.prior):
-            d=d.isoformat(); val,components=self.values(d,plan)
+            d=d.isoformat(); val,components=self.values(d,plan,rendered_sources)
             record[d]={'total_debt_usd':str(val),'facts_usd':{t:str(v) for t,v in components.items()}}
         return dict(accession=self.accession,cik=self.cik,attachment=self.instance_url,sha256=self.digest,years=record,
-                    basis='REVIEWED_DISJOINT_COMPONENTS' if plan else 'EXPLICIT_US_GAAP_DEBT_INCLUDING_FINANCE_LEASE_TOTAL')
+                    basis='REVIEWED_DISJOINT_COMPONENTS' if plan else 'EXPLICIT_US_GAAP_DEBT_INCLUDING_FINANCE_LEASE_TOTAL',
+                    rendered_zero_proof=plan.get('explicit_zero_cells',[]) if plan else [])
 
