@@ -42,7 +42,7 @@ jobs:
                       if count==2:
                           raise RuntimeError(route+'_NETWORK') from None
                   time.sleep(2**(count+1))
-          expected=tuple('2026-11-19 2026-11-20 2026-11-23 2026-11-24 2026-11-25 2026-11-27 2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-07 2026-12-08 2026-12-09 2026-12-10 2026-12-11 2026-12-14 2026-12-15 2026-12-16 2026-12-17'.split())
+          expected=tuple('2026-11-20 2026-11-23 2026-11-24 2026-11-25 2026-11-27 2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-07 2026-12-08 2026-12-09 2026-12-10 2026-12-11 2026-12-14 2026-12-15 2026-12-16 2026-12-17 2026-12-18'.split())
           end=expected[-1]
           tz=ZoneInfo('America/New_York')
           shape=re.compile(r'[A-Z0-9][A-Z0-9.\-/]{0,20}')
@@ -57,7 +57,7 @@ jobs:
               for v in rows:
                   try:
                       day=day_of(v)
-                      val=(v.get('c'),v.get('v'),v.get('vw'))
+                      val=(v.get('c'),v.get('v'))
                   except (ValueError,TypeError,KeyError,AttributeError):
                       return False,False,False
                   if day not in expected or day in bydate or not all(positive(x) for x in val):
@@ -66,10 +66,12 @@ jobs:
               current=end in bydate
               complete=set(bydate)==set(expected)
               # This is not a listing-type screen or market-cap test. Turnover is
-              # raw SIP provider VWAP multiplied by eligible reported bar volume.
-              liquid=complete and bydate[end][0]>=5 and sum(v[1]*v[2] for v in bydate.values())/20>=5_000_000
+              # raw SIP closing price times eligible reported bar volume.
+              liquid=complete and bydate[end][0]>=5 and sum(v[0]*v[1] for v in bydate.values())/20>=5_000_000
               return current,complete,liquid
           def audit():
+              if dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(end+'T16:16:00-05:00'):
+                  raise RuntimeError('DELAYED_SIP_WINDOW_NOT_MATURE')
               assets=read('assets',{'status':'active','asset_class':'us_equity','exchange':'NYSE,NASDAQ'})
               if not isinstance(assets,list) or not 1<=len(assets)<=10000:
                   raise RuntimeError('ASSET_SHAPE_FAILED')
@@ -92,7 +94,7 @@ jobs:
               current=set(); complete=set(); liquid=set()
               for i in range(0,len(all_symbols),100):
                   batch=all_symbols[i:i+100]; by_symbol=collections.defaultdict(list); seen=set()
-                  p={'symbols':','.join(batch),'timeframe':'1Day','start':expected[0]+'T00:00:00-05:00','end':end+'T23:59:59-05:00','feed':'sip','adjustment':'raw','asof':end,'limit':5000,'sort':'asc'}
+                  p={'symbols':','.join(batch),'timeframe':'1Day','start':expected[0]+'T00:00:00-05:00','end':end+'T16:00:00-05:00','feed':'sip','adjustment':'raw','asof':end,'limit':5000,'sort':'asc'}
                   while True:
                       data=read('bars',p)
                       bars=data.get('bars') or {}
