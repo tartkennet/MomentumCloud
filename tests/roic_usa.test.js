@@ -25,7 +25,14 @@ const engine=require('../research/roic-us-first-fill');
 const crypto=require('node:crypto');
 const {decryptEnvelope}=require('../api/momentum2');
 function synthetic(){
- const rows=Array.from({length:10},(_,i)=>({ticker:'Z'+i,sic:String(30+i)+'00',verified:true,filed_day:'2026-03-01',close_usd:50,adv20_usd:1e7,mcap_usd:2e9,roic:.2,leverage:.45,revenue_growth:.1,ebit_growth:.2,net_income:1e7,fcf:1e7,fcf_yield:.005}));
+ const rows=Array.from({length:10},(_,i)=>{
+  const cik=String(i+1).padStart(10,'0'),period_end='2025-12-31',filed_day='2026-03-02';
+  return {ticker:'Z'+i,cik,sic:String(30+i)+'00',verified:true,filed_day,period_end,
+   filing:{verified:true,source:'SEC_EDGAR',form:'10-K',cik,accession:cik+'-26-000001',
+     receipt_sha256:'a'.repeat(64),period_end,filed_day,accepted_at:'2026-03-02T18:00:00.000Z'},
+   close_usd:50,adv20_usd:1e7,mcap_usd:2e9,roic:.2,leverage:.45,revenue_growth:.1,ebit_growth:.2,
+   net_income:1e7,fcf:1e7,fcf_yield:.005};
+ });
  return {version:api.VERSION,mode:'PAPER_ONLY',broker_orders_enabled:false,source_verified:true,rights_confirmed_for_private_derived_use:true,sip:true,all_universe_reconciled:true,signal_day:'2027-01-04',signal_frozen_at:'2027-01-04T22:00:01.000Z',fill_day:'2027-01-05',declared_universe_count:10,rows,fills:rows.map(r=>({ticker:r.ticker,day:'2027-01-05',verified:true,open_usd:52,close_usd:53})),signal_fx:10,open_fx:10,close_fx:10};
 }
 test('first synthetic paper fill round trips as private journal without real orders',()=>{
@@ -61,4 +68,59 @@ test('Sweden uses a different journal version and verified feed',()=>{
  assert.equal(api.validate(se,manifest,'2027-01-06','SE').version,api.SE_VERSION);
  assert.throws(()=>api.validate(se,manifest,'2027-01-06'),/INVALID/);
  assert.throws(()=>api.validate({...se,feed:'SIP'},manifest,'2027-01-06','SE'),/INVALID/);
+});
+
+test('formation validates fiscal period age on exact verified SEC filing, not filing age',()=>{
+ const unverified=synthetic();delete unverified.rows[0].filing;
+ assert.throws(()=>engine.choose(unverified),/MISSING_OR_LATE_SCREENING_INPUT/);
+ const tooOld=synthetic();
+ const born=new Date(Date.parse(tooOld.signal_day)-541*864e5).toISOString().slice(0,10);
+ tooOld.rows[0].period_end=born;
+ tooOld.rows[0].filing.period_end=born;
+ assert.throws(()=>engine.choose(tooOld),/MISSING_OR_LATE_SCREENING_INPUT/);
+ tooOld.rows[0].period_end=new Date(Date.parse(tooOld.signal_day)-540*864e5).toISOString().slice(0,10);
+ tooOld.rows[0].filing.period_end=tooOld.rows[0].period_end;
+ assert.equal(engine.choose(tooOld).length,10);
+ for(const mutate of [
+  d=>{d.rows[0].filing.cik=d.rows[1].cik;},
+  d=>{d.rows[0].filing.form='10-K/A';},
+  d=>{d.rows[0].filing.accepted_at='2027-01-04T20:01:00.000Z';},
+  d=>{d.rows[0].period_end='2025-12-30';},
+  d=>{d.rows[0].filing.receipt_sha256='x';},
+ ]){const d=synthetic();mutate(d);assert.throws(()=>engine.choose(d),/MISSING_OR_LATE_SCREENING_INPUT/);}
+});
+function cheapEvidence(){
+ const d=synthetic(),row=d.rows[0],receipt='b'.repeat(64),signal=d.signal_day;
+ d.rows[0]={cik:row.cik,ticker:row.ticker,verified:true,economic_exclusion:{
+  reason:'PRICE_BELOW_MINIMUM',signal_day:signal,ticker:row.ticker,
+  evidence:{sip_receipt_sha256:receipt},
+  input:{cik:row.cik,ticker:row.ticker,market:{verified:true,provider:'ALPACA',feed:'SIP',
+    adjustment:'RAW',ticker:row.ticker,receipt_sha256:receipt,bars:[{day:signal,close_usd:4.99}]}}
+ }};
+ return d;
+}
+test('evidence-backed economic exclusion does not force full fundamentals',()=>{
+ const d=cheapEvidence();
+ assert.equal(engine.choose(d).length,9);
+ assert.ok(!engine.choose(d).some(r=>r.ticker===d.rows[0].ticker));
+});
+test('economic exclusion rejects generic, incomplete, unverified, wrong-day and wrong-instrument proof',()=>{
+ const unstructured=synthetic();
+ unstructured.rows[0].excluded='PRICE_BELOW_MINIMUM';
+ assert.throws(()=>engine.choose(unstructured),/UNKNOWN_EXCLUSION/);
+ for(const mutate of [
+  x=>{x.rows[0].economic_exclusion=null;},
+  x=>{x.rows[0].economic_exclusion.input.ticker=x.rows[1].ticker;},
+  x=>{x.rows[0].economic_exclusion.input.cik=x.rows[1].cik;},
+  x=>{x.rows[0].economic_exclusion.input.market.ticker=x.rows[1].ticker;},
+  x=>{x.rows[0].economic_exclusion.input.market.bars[0].day='2026-12-31';},
+  x=>{x.rows[0].economic_exclusion.signal_day='2026-12-31';},
+  x=>{x.rows[0].economic_exclusion.input.market.bars[0].close_usd=5;},
+  x=>{x.rows[0].economic_exclusion.input.market.feed='IEX';},
+  x=>{x.rows[0].economic_exclusion.input.market.verified=false;},
+  x=>{x.rows[0].economic_exclusion.input.market.receipt_sha256='bad';},
+  x=>{x.rows[0].economic_exclusion.evidence.sip_receipt_sha256='c'.repeat(64);},
+  x=>{x.rows[0].economic_exclusion.reason='ADV20_BELOW_MINIMUM';},
+  x=>{x.rows[0].excluded='FINANCIAL';},
+ ]){const d=cheapEvidence();mutate(d);assert.throws(()=>engine.choose(d),/UNVERIFIED_ECONOMIC_EXCLUSION/);}
 });

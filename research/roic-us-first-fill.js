@@ -4,13 +4,30 @@
 const {VERSION,validate}=require('../api/roic-usa');
 const crypto=require('node:crypto'),zlib=require('node:zlib');
 const {isFrozenBeforeFill}=require('../lib/roic-launch-calendar');
+const {evaluateEconomicPrefilter,reportProvenance}=require('./roic-us-economic-prefilter');
 const START=25000;
 const fields=['close_usd','adv20_usd','mcap_usd','roic','leverage','revenue_growth','ebit_growth','net_income','fcf','fcf_yield'];
 const symbol=t=>typeof t==='string' && /^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(t);
 const finite=Number.isFinite;
 const positive=x=>finite(x)&&x>0;
-const date=t=>typeof t==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(t)&&finite(Date.parse(t))&&new Date(t).toISOString().slice(0,10)===t;
 function ensure(x,message){if(!x)throw Error(message)}
+const ECONOMIC_REASONS=new Set(['PRICE_BELOW_MINIMUM','ADV20_BELOW_MINIMUM','MARKET_CAP_BELOW_MINIMUM']);
+function sameReceipt(expected,claimed){
+  if(!claimed||typeof claimed!=='object'||Array.isArray(claimed))return false;
+  const keys=Object.keys(expected);
+  return Object.keys(claimed).length===keys.length&&keys.every(k=>Object.hasOwn(claimed,k)&&claimed[k]===expected[k]);
+}
+function verifiedEconomicExclusion(row,signal){
+  const g=row.economic_exclusion;
+  if(!g||!ECONOMIC_REASONS.has(g.reason)||g.signal_day!==signal||g.ticker!==row.ticker||
+      !g.input||g.input.ticker!==row.ticker||g.input.cik!==row.cik)return false;
+  // Do not trust caller-supplied flags or pre-computed threshold values. Recheck
+  // the proved raw-SIP and, for market cap, dated SEC share and corporate-action inputs.
+  // Independent source attestation and before-session lock remain upstream gates.
+  const audit=evaluateEconomicPrefilter(g.input,signal);
+  return audit.status==='excluded'&&audit.signal_day===signal&&audit.ticker===row.ticker&&
+    audit.reason===g.reason&&sameReceipt(audit.evidence,g.evidence);
+}
 function choose(doc){
   ensure(doc?.version===VERSION&&doc.mode==='PAPER_ONLY'&&doc.broker_orders_enabled===false&&isFrozenBeforeFill(doc)&&doc.sip===true&&doc.rights_confirmed_for_private_derived_use===true&&doc.source_verified===true&&doc.all_universe_reconciled===true&&positive(doc.signal_fx),'UNVERIFIED_FORMATION');
   ensure(Array.isArray(doc.rows)&&Number.isSafeInteger(doc.declared_universe_count)&&doc.declared_universe_count>=10&&doc.declared_universe_count===doc.rows.length,'UNIVERSE_NOT_RECONCILED');
@@ -19,11 +36,15 @@ function choose(doc){
   for(const r of doc.rows){
     ensure(r&&symbol(r.ticker)&&!seen.has(r.ticker)&&r.verified===true,'UNVERIFIED_OR_DUPLICATE_INSTRUMENT');
     seen.add(r.ticker);
+    if(Object.hasOwn(r,'economic_exclusion')){
+      ensure(!r.excluded&&verifiedEconomicExclusion(r,SIGNAL),'UNVERIFIED_ECONOMIC_EXCLUSION');
+      continue;
+    }
     if(r.excluded){
       ensure(['FINANCIAL','MULTIPLE_COMMON_CLASSES','WRONG_SECURITY_TYPE','WRONG_EXCHANGE'].includes(r.excluded),'UNKNOWN_EXCLUSION');
       continue;
     }
-    ensure(/^\d{4}$/.test(r.sic||'')&&date(r.filed_day)&&r.filed_day<SIGNAL&&Date.parse(SIGNAL)-Date.parse(r.filed_day)<=540*864e5&&fields.every(f=>finite(r[f]))&&r.leverage>=0,'MISSING_OR_LATE_SCREENING_INPUT');
+    ensure(/^\d{4}$/.test(r.sic||'')&&r.filing?.filed_day===r.filed_day&&r.filing?.period_end===r.period_end&&reportProvenance(r.filing,r.cik,SIGNAL)&&fields.every(f=>finite(r[f]))&&r.leverage>=0,'MISSING_OR_LATE_SCREENING_INPUT');
     if(r.close_usd>=5&&r.adv20_usd>=5e6&&r.mcap_usd>=1e9&&r.roic>=.10&&r.leverage<=1.5&&r.revenue_growth>0&&r.ebit_growth>0&&r.net_income>0&&r.fcf>0&&r.fcf_yield>0)candidates.push(r);
   }
   const metrics=[['roic',.4],['fcf_yield',.4],['revenue_growth',.2]];
