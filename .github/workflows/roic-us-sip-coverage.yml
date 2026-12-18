@@ -1,0 +1,123 @@
+name: ROIC USA historical SIP coverage check
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/roic-us-sip-coverage.yml
+permissions: {}
+jobs:
+  read-only-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Fetch and check aggregate coverage (read-only)
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import collections,datetime as dt,json,math,os,re,sys,time,urllib.error,urllib.parse,urllib.request
+          from zoneinfo import ZoneInfo
+          KEY=os.environ.get('ALPACA_API_KEY')
+          SECRET=os.environ.get('ALPACA_SECRET_KEY')
+          if not KEY or not SECRET:
+              print('AUTH_MISSING')
+              sys.exit(1)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          ENDPOINTS={'assets':'https://paper-api.alpaca.markets/v2/assets','bars':'https://data.alpaca.markets/v2/stocks/bars'}
+          def read(route,params):
+              req=urllib.request.Request(ENDPOINTS[route]+'?'+urllib.parse.urlencode(params),headers={'APCA-API-KEY-ID':KEY,'APCA-API-SECRET-KEY':SECRET,'Accept':'application/json'},method='GET')
+              for count in range(3):
+                  try:
+                      with opener.open(req,timeout=25) as f:
+                          return json.load(f)
+                  except urllib.error.HTTPError as ex:
+                      if ex.code not in (429,500,502,503,504) or count==2:
+                          raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+                  except (urllib.error.URLError,TimeoutError):
+                      if count==2:
+                          raise RuntimeError(route+'_NETWORK') from None
+                  time.sleep(2**(count+1))
+          expected=tuple('2026-11-19 2026-11-20 2026-11-23 2026-11-24 2026-11-25 2026-11-27 2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-07 2026-12-08 2026-12-09 2026-12-10 2026-12-11 2026-12-14 2026-12-15 2026-12-16 2026-12-17'.split())
+          end=expected[-1]
+          tz=ZoneInfo('America/New_York')
+          shape=re.compile(r'[A-Z0-9][A-Z0-9.\-/]{0,20}')
+          def positive(v):
+              return type(v) in (float,int) and math.isfinite(v) and v>0
+          def day_of(v):
+              return dt.datetime.fromisoformat(v['t'].replace('Z','+00:00')).astimezone(tz).date().isoformat()
+          def bcount(items):
+              return f'{len(items)//10*10}-{len(items)//10*10+9}' if len(items) else '0'
+          def assess(rows):
+              bydate={}
+              for v in rows:
+                  try:
+                      day=day_of(v)
+                      val=(v.get('c'),v.get('v'),v.get('vw'))
+                  except (ValueError,TypeError,KeyError,AttributeError):
+                      return False,False,False
+                  if day not in expected or day in bydate or not all(positive(x) for x in val):
+                      return False,False,False
+                  bydate[day]=val
+              current=end in bydate
+              complete=set(bydate)==set(expected)
+              # This is not a listing-type screen or market-cap test. Turnover is
+              # raw SIP provider VWAP multiplied by eligible reported bar volume.
+              liquid=complete and bydate[end][0]>=5 and sum(v[1]*v[2] for v in bydate.values())/20>=5_000_000
+              return current,complete,liquid
+          def audit():
+              assets=read('assets',{'status':'active','asset_class':'us_equity','exchange':'NYSE,NASDAQ'})
+              if not isinstance(assets,list) or not 1<=len(assets)<=10000:
+                  raise RuntimeError('ASSET_SHAPE_FAILED')
+              universe=set()
+              rejected=0
+              by_venue=collections.Counter()
+              for entry in assets:
+                  if entry.get('status')!='active' or entry.get('exchange') not in ('NYSE','NASDAQ'):
+                      continue
+                  symbol=entry.get('symbol','')
+                  if not isinstance(symbol,str) or not shape.fullmatch(symbol):
+                      rejected+=1; continue
+                  if symbol in universe:
+                      raise RuntimeError('DUPLICATE_LISTING')
+                  universe.add(symbol)
+                  by_venue[entry['exchange']]+=1
+              if len(universe)<1000 or len(by_venue)!=2:
+                  raise RuntimeError('ASSET_UNIVERSE_UNEXPECTED')
+              all_symbols=sorted(universe|{'SPY'})
+              current=set(); complete=set(); liquid=set()
+              for i in range(0,len(all_symbols),100):
+                  batch=all_symbols[i:i+100]; by_symbol=collections.defaultdict(list); seen=set()
+                  p={'symbols':','.join(batch),'timeframe':'1Day','start':expected[0]+'T00:00:00-05:00','end':end+'T23:59:59-05:00','feed':'sip','adjustment':'raw','asof':end,'limit':5000,'sort':'asc'}
+                  while True:
+                      data=read('bars',p)
+                      bars=data.get('bars') or {}
+                      if not isinstance(bars,dict) or set(bars)-set(batch):
+                          raise RuntimeError('BAR_RESPONSE_MISMATCH')
+                      for k,rows in bars.items(): by_symbol[k].extend(rows)
+                      token=data.get('next_page_token')
+                      if not token: break
+                      if token in seen or len(seen)>=8:
+                          raise RuntimeError('BAR_PAGINATION_FAILED')
+                      seen.add(token);p['page_token']=token
+                  for symbol in batch:
+                      a,b,c=assess(by_symbol[symbol])
+                      if a: current.add(symbol)
+                      if b: complete.add(symbol)
+                      if c: liquid.add(symbol)
+                  time.sleep(.65)
+              print(json.dumps({'status':'SIP_COVERAGE_COMPLETE','listing_scope':'ALPACA_ACTIVE_NYSE_NASDAQ_NOT_COMMON_STOCK_CLASSIFIED','dates':[expected[0],end],'sessions':len(expected),'listing_count_bucket':bcount(universe),'latest_bar_bucket':bcount(current&universe),'complete_20_bucket':bcount(complete&universe),'missing_20_bucket':bcount(universe-complete),'liquidity_only_pass_bucket':bcount(liquid&universe),'skipped_symbol_shape':bool(rejected),'spy_benchmark_price_history':('SPY' in complete),'signal_or_trade_created':False},sort_keys=True))
+          try:
+              audit()
+          except Exception as exc:
+              v=str(exc)
+              if type(exc)==RuntimeError and re.fullmatch(r'[A-Za-z0-9_]+',v):
+                  print('PROBE_FAILED_'+v)
+              else:
+                  print('PROBE_FAILED_'+type(exc).__name__)
+              sys.exit(1)
+          PY
