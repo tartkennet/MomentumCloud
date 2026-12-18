@@ -1,0 +1,135 @@
+{
+  "disclaimer": "Source-audit fixtures sourced from public original SEC filings. Not market data, a shortlist, formation, backtest result or simulated order. The cutoff is an audit validity fixture, not evidence that a production signal was frozen.",
+  "cutoff_fixture_day": "2026-12-18",
+  "samples": [
+    {
+      "id": "PLAB",
+      "receipt": {
+        "cik": "0000810136",
+        "accession": "0001140361-26-048501",
+        "form": "10-K",
+        "filed_day": "2026-12-17",
+        "accepted_at": "2026-12-17T18:00:01.000Z",
+        "period_end": "2026-10-31",
+        "prior_end": "2025-10-31",
+        "instance_url": "https://www.sec.gov/Archives/edgar/data/810136/000114036126048501/ef20083462_10k_htm.xml",
+        "instance_sha256": "6e10fe0c7234e883f9aa8e700b8901b1079450f7f3e34d655c60a4255914ad49"
+      },
+      "expected_usd": {
+        "2026-10-31": "3929000",
+        "2025-10-31": "24000"
+      },
+      "plan": {
+        "borrowing_concepts": [
+          "{http://fasb.org/us-gaap/2026}LongTermDebtAndCapitalLeaseObligationsCurrent",
+          "{http://fasb.org/us-gaap/2026}LongTermDebtAndCapitalLeaseObligations"
+        ],
+        "reviewed_evidence": {
+          "borrowing_reference": "https://www.sec.gov/Archives/edgar/data/810136/000114036126048501/ef20083462_10k.htm",
+          "lease_reference": "https://www.sec.gov/Archives/edgar/data/810136/000114036126048501/ef20083462_10k.htm",
+          "carrying_value": true,
+          "borrowings_complete": true,
+          "aggregation": "DISJOINT_COMPONENTS",
+          "finance_lease_scope": "INCLUDED_IN_BORROWINGS"
+        }
+      },
+      "review": "Original Debt note explicitly states these balances consist of finance leases; adding the separate lease note again would double-count."
+    },
+    {
+      "id": "OCC",
+      "receipt": {
+        "cik": "0001000230",
+        "accession": "0001437749-26-040129",
+        "form": "10-K",
+        "filed_day": "2026-12-17",
+        "accepted_at": "2026-12-17T18:00:46.000Z",
+        "period_end": "2026-10-31",
+        "prior_end": "2025-10-31",
+        "instance_url": "https://www.sec.gov/Archives/edgar/data/1000230/000143774926040129/occ20261031_10k_htm.xml",
+        "instance_sha256": "44d02ff885b8d9a11631b19a612ae537aba47040bebd1bb5745ffabc3c70e8ce"
+      },
+      "expected_usd": {
+        "2026-10-31": "7180292",
+        "2025-10-31": "8427580"
+      },
+      "plan": {
+        "borrowing_concepts": [
+          "{http://fasb.org/us-gaap/2026}LoansPayableCurrent",
+          "{http://fasb.org/us-gaap/2026}NotesPayableCurrent",
+          "{http://fasb.org/us-gaap/2026}LongTermLoansPayable"
+        ],
+        "finance_lease_concepts": [
+          "{http://fasb.org/us-gaap/2026}FinanceLeaseLiabilityCurrent",
+          "{http://fasb.org/us-gaap/2026}FinanceLeaseLiabilityNoncurrent"
+        ],
+        "reviewed_evidence": {
+          "borrowing_reference": "https://www.sec.gov/Archives/edgar/data/1000230/000143774926040129/ex_1056650.htm",
+          "lease_reference": "https://www.sec.gov/Archives/edgar/data/1000230/000143774926040129/ex_1056650.htm",
+          "carrying_value": true,
+          "borrowings_complete": true,
+          "aggregation": "DISJOINT_COMPONENTS",
+          "finance_lease_scope": "ADD_SEPARATE_CARRYING_VALUE",
+          "separate_leases_aggregation": "CURRENT_AND_NONCURRENT"
+        },
+        "explicit_zero_cells": [
+          {
+            "tag": "{http://fasb.org/us-gaap/2026}LongTermLoansPayable",
+            "period": "2025-10-31",
+            "url": "https://www.sec.gov/Archives/edgar/data/1000230/000143774926040129/ex_1056650.htm",
+            "sha256": "bde7ff9e84a132d3359ac43f14f122a700fe0459c45d777cdb6f0a074117713c",
+            "display_unit": "USD",
+            "row_label": "Long-term debt, excluding current installments"
+          }
+        ]
+      },
+      "review": "Exhibit balance sheet and Debt/Leases notes identify a separate revolver plus the current and noncurrent term loan and disjoint current and noncurrent finance leases. Prior noncurrent loans are explicitly shown as zero, not silently imputed."
+    },
+    {
+      "id": "HEICO",
+      "receipt": {
+        "cik": "0000046619",
+        "accession": "0000046619-26-000025",
+        "form": "10-K",
+        "filed_day": "2026-12-17",
+        "accepted_at": "2026-12-17T21:53:26.000Z",
+        "period_end": "2026-10-31",
+        "prior_end": "2025-10-31",
+        "instance_url": "https://www.sec.gov/Archives/edgar/data/46619/000004661926000025/hei-20261031_htm.xml",
+        "instance_sha256": "37c2fe580e66ff1bbca762ef055419ea4d286ec3449191e61fdf57bd6eae1056"
+      },
+      "expected_usd": {
+        "2026-10-31": "2440611000",
+        "2025-10-31": "2167945000"
+      },
+      "plan": null,
+      "review": "Exact inclusive US GAAP DebtAndCapitalLeaseObligations. Original Debt and Leases notes confirm finance leases are already included. Multiple listed common classes make this a source QA example, not a screening pass."
+    }
+  ],
+  "unresolved": [
+    {
+      "id": "KEYS",
+      "accession": "0001601046-26-000049",
+      "reason": "Note confirms separate finance leases are immaterial and recorded in other liabilities, but no numeric balances shown. Do not equate immaterial with zero."
+    },
+    {
+      "id": "ABM",
+      "accession": "0000771497-26-000016",
+      "reason": "Exact current debt, balance-sheet noncurrent debt, and finance lease components exist; 2026 balance-sheet noncurrent debt USD 1,732.8m differs from Debt note USD 1,732.9m. Do not certify a single total until scope or rounding explains the difference."
+    },
+    {
+      "id": "Mission",
+      "accession": "0001802974-26-000055",
+      "reason": "Short-term borrowings are separate from term and finance leases. Loans from noncontrolling-interest holder and supplier financing are also disclosed; full scope not reconciled."
+    },
+    {
+      "id": "FuelCell",
+      "accession": "0001104659-26-138447",
+      "reason": "Debt note includes financing obligation on sale-leaseback; original also discloses non-significant finance leases. No extra amounts included or set to zero without confirming overlap and scope."
+    },
+    {
+      "id": "Synopsys",
+      "accession": "0000883241-26-000027",
+      "reason": "Original current and noncurrent carrying debt resolved as components; absence of finance leases not assumed from the operating-lease-only disclosure. Exclude gross future maturities."
+    }
+  ]
+}
