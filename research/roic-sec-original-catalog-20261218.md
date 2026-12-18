@@ -4,6 +4,8 @@ This is a non-trading source checkpoint. There is no model ranking, signal, free
 
 `python3 research/roic-sec-original-catalog.py --self-test` passed 9 regression cases. A live verification loaded the official SEC master indexes for all seven required calendar quarters (2025 Q2 to 2026 Q4) and matched exact original 10-K accessions for all seven public QA issuers: Apple, HEICO, ABM, Photronics, Optical Cable, Keysight, Mission Produce. Identity matching is not debt certification. The three separately unresolved debt cases remain unresolved. The 18 December reference date is a cutoff fixture, not evidence that any signal was frozen.
 
+The source audit expanded from 20 to all 53 December original 10-K rows in its mapped NYSE/Nasdaq index group as of 17 December: 51 exact Companyfacts joins, 25 with standard debt-tag coverage for both years and a shares fact. Coverage breaks down as 25 complete on those tags, 19 shares-only, 3 both debt years but no shares, 1 current debt and shares, 3 exact joins without usable debt/shares, and 2 without exact facts. These are candidate metadata checks, not certification or a private trading universe. The screening decision and manual debt reconciliations remain separate.
+
 ## Continue over the complete private market universe
 
 1. From permitted private SIP + exchange-identity evidence, prepare the complete unambiguous issuer-CIK set and quarantine the not-yet-reconciled securities separately. Keep the candidate set and precise CIK mapping out of public CI even though standalone SEC filings are public.
