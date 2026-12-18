@@ -1,0 +1,83 @@
+name: ROIC USA same-runner official-source join probe
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/roic-us-same-runner-source-join.yml
+permissions: {}
+jobs:
+  source-join:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Test provider reachability and one official public QA join
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, hashlib, json, os, re, urllib.error, urllib.parse, urllib.request
+          from zoneinfo import ZoneInfo
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):return None
+          op=urllib.request.build_opener(NoRedirect)
+          SEC={'User-Agent':'MomentumCloud personal research (https://github.com/tartkennet/MomentumCloud)',
+               'Accept-Encoding':'identity'}
+          MX={'APCA-API-KEY-ID':os.environ.get('ALPACA_API_KEY',''),
+              'APCA-API-SECRET-KEY':os.environ.get('ALPACA_SECRET_KEY',''),
+              'Accept':'application/json'}
+          def probe(endpoint,headers,limit):
+              try:
+                  with op.open(urllib.request.Request(endpoint,headers=headers,method='GET'),timeout=18) as res:
+                      return (str(res.status),res.read(limit+1))
+              except urllib.error.HTTPError as ex:
+                  return (str(ex.code),b'')
+              except (urllib.error.URLError,TimeoutError):
+                  return ('NETWORK',b'')
+          console={'no_orders_or_signal_created':True,'raw_rows_logged':False,'public_control_join_verified':False}
+          for label,url in (
+            ('official_sec_submissions_bulk','https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip'),
+            ('official_sec_companyfacts_bulk','https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip')):
+              status,m=probe(url,{**SEC,'Range':'bytes=0-63'},64)
+              console[label+'_http']=status
+              console[label+'_zip_range_verified']=(status=='206' and len(m)==64 and m.startswith(b'PK\x03\x04'))
+          # Public Apple source QA only, not a screening or portfolio selection.
+          cik='0000320193'
+          acc='0000320193-26-000026'
+          x,data=probe('https://data.sec.gov/submissions/CIK'+cik+'.json',SEC,2_000_000)
+          console['official_company_submissions_http']=x
+          console['public_original_receipt_matched']=False
+          if x=='200' and len(data)<=2_000_000:
+              try:
+                  source=json.loads(data)
+                  q=source['filings']['recent']
+                  n=q['accessionNumber'].index(acc)
+                  accepted=dt.datetime.fromisoformat(q['acceptanceDateTime'][n].replace('Z','+00:00'))
+                  frozen_day=dt.date(2026,12,18)
+                  fis=dt.date.fromisoformat(q['reportDate'][n]);filed=dt.date.fromisoformat(q['filingDate'][n])
+                  assert q['form'][n]=='10-K' and int(source['cik'])==int(cik)
+                  assert fis==dt.date(2026,9,26) and fis<=accepted.astimezone(ZoneInfo('America/New_York')).date()<=filed<frozen_day
+                  assert (frozen_day-fis).days<=540
+                  digest=hashlib.sha256(data).hexdigest()
+                  assert len(digest)==64  # evidence remains in this private process
+                  console['public_original_receipt_matched']=True
+              except (AssertionError,ValueError,TypeError,KeyError,IndexError):
+                  pass
+          if console['public_original_receipt_matched'] and all(MX[k] for k in ('APCA-API-KEY-ID','APCA-API-SECRET-KEY')):
+              p={'symbols':'AAPL','timeframe':'1Day','start':'2026-12-17T00:00:00-05:00','end':'2026-12-17T23:59:59-05:00',
+                 'feed':'sip','adjustment':'raw','asof':'2026-12-17','limit':10}
+              status,b=probe('https://data.alpaca.markets/v2/stocks/bars?'+urllib.parse.urlencode(p),MX,80_000)
+              console['raw_sip_control_http']=status
+              if status=='200' and len(b)<=80_000:
+                  try:
+                      detail=json.loads(b);r=detail['bars']['AAPL']
+                      assert set(detail['bars'])=={'AAPL'} and len(r)==1 and not detail.get('next_page_token')
+                      stamp=dt.datetime.fromisoformat(r[0]['t'].replace('Z','+00:00')).astimezone(ZoneInfo('America/New_York')).date()
+                      assert stamp==dt.date(2026,12,17) and r[0]['c']>0 and r[0]['v']>0
+                      console['public_control_join_verified']=True
+                  except (AssertionError,ValueError,KeyError,TypeError):
+                      pass
+          print('AGGREGATE_REACHABILITY_ONLY',json.dumps(console,sort_keys=True))
+          PY
