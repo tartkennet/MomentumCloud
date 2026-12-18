@@ -1,0 +1,115 @@
+name: ROIC USA read-only SIP and split source cross-check
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/roic-us-sip-split-proof.yml
+permissions: {}
+jobs:
+  source-quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check official split fixture and aggregate entitlement
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import collections, datetime as dt, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+          from decimal import Decimal
+          from zoneinfo import ZoneInfo
+          keys=(os.environ.get('ALPACA_API_KEY'),os.environ.get('ALPACA_SECRET_KEY'))
+          if not all(keys):
+              print('READ_ONLY_AUTH_UNAVAILABLE')
+              sys.exit(1)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):return None
+          open_https=urllib.request.build_opener(NoRedirect)
+          URL={'ca':'https://data.alpaca.markets/v1/corporate-actions',
+               'bars':'https://data.alpaca.markets/v2/stocks/bars'}
+          def get(route, parameters):
+              req=urllib.request.Request(URL[route]+'?'+urllib.parse.urlencode(parameters),headers={
+                  'APCA-API-KEY-ID':keys[0],'APCA-API-SECRET-KEY':keys[1],'Accept':'application/json'},method='GET')
+              try:
+                  with open_https.open(req,timeout=22) as r:
+                      raw=r.read(8_000_001)
+                      if len(raw)>8_000_000:raise ValueError('BOUNDED_RESPONSE')
+                      return json.loads(raw)
+              except urllib.error.HTTPError as ex:
+                  raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+              except (urllib.error.URLError,TimeoutError):
+                  raise RuntimeError(route+'_NETWORK') from None
+          def day(s):
+              r=dt.date.fromisoformat(s)
+              if s!=r.isoformat():raise ValueError('DATE_SHAPE')
+              return r
+          def rate(old,new):
+              x,y=Decimal(str(old)),Decimal(str(new))
+              if not (x.is_finite() and y.is_finite() and x>0 and y>0):raise ValueError('RATE')
+              return y/x
+          def event_valid(r):
+              try:
+                  if not isinstance(r.get('id'),str) or not re.fullmatch(r'[0-9a-fA-F-]{36}',r['id']):return False
+                  if not isinstance(r.get('symbol'),str) or not re.fullmatch(r'[A-Z0-9][A-Z0-9.\-/]{0,20}',r['symbol']):return False
+                  day(r['ex_date']);day(r['process_date'])
+                  return rate(r['old_rate'],r['new_rate'])!=1
+              except (ArithmeticError,ValueError,TypeError,KeyError):return False
+          def bucket(n):return str(n//10*10)+'-'+str(n//10*10+9) if n else '0'
+          def run():
+              # Independent public positive-control only, not a screening selection:
+              # https://ir.netflix.net/investor-news-and-events/financial-releases/press-release-details/2025/Netflix-Announces-Ten-For-One-Stock-Split/default.aspx
+              p={'symbols':'NFLX','types':'forward_split','start':'2025-11-10','end':'2025-12-01','limit':100}
+              ans=get('ca',p)
+              f=ans['corporate_actions']['forward_splits']
+              if not isinstance(f,list) or ans.get('next_page_token'):raise ValueError('FIXTURE_PAGINATION')
+              matched=[r for r in f if event_valid(r) and r['symbol']=='NFLX' and r['ex_date']=='2025-11-17' and rate(r['old_rate'],r['new_rate'])==10]
+              if len(matched)!=1:raise ValueError('ISSUER_CONTROL_NOT_MATCHED')
+              p={'symbols':'NFLX','timeframe':'1Day','start':'2025-11-14T00:00:00-05:00','end':'2025-11-17T23:59:59-05:00','feed':'sip','adjustment':'raw','asof':'2025-11-17','limit':10}
+              b=get('bars',p)
+              if b.get('next_page_token') or set(b['bars'])!={'NFLX'} or len(b['bars']['NFLX'])!=2:raise ValueError('SIP_CONTROL_SHAPE')
+              closes={}
+              for row in b['bars']['NFLX']:
+                  d=dt.datetime.fromisoformat(row['t'].replace('Z','+00:00')).astimezone(ZoneInfo('America/New_York')).date().isoformat()
+                  if d in closes:raise ValueError('SIP_CONTROL_DUPLICATE')
+                  closes[d]=Decimal(str(row['c']))
+              if set(closes)!={'2025-11-14','2025-11-17'} or not all(v.is_finite() and v>0 for v in closes.values()):raise ValueError('SIP_CONTROL_DATE')
+              if not 8<closes['2025-11-14']/closes['2025-11-17']<12:raise ValueError('SIP_SPLIT_BASIS_NOT_RAW')
+              # No symbol lists are emitted; each provider field stays inside the process.
+              # These are process-date results, not a statement that all ex-dates are covered.
+              p={'types':'forward_split,reverse_split','start':'2025-06-25','end':'2026-12-17','limit':1000,'region':'us','data_quality':'all'}
+              event_ids=set(); pages=set(); counts=collections.Counter()
+              for _ in range(10):
+                  response=get('ca',p)
+                  acts=response['corporate_actions']
+                  if not isinstance(acts,dict) or set(acts)-{'forward_splits','reverse_splits'}:raise ValueError('ACTION_SCHEMA')
+                  for kind,events in acts.items():
+                      if not isinstance(events,list):raise ValueError('ACTION_ROWS')
+                      for e in events:
+                          if not event_valid(e):
+                              counts['unresolved_fields']+=1;continue
+                          if not day(p['start'])<=day(e['process_date'])<=day(p['end']):
+                              counts['unexpected_process_date']+=1;continue
+                          if e['id'] in event_ids:counts['duplicates_or_collisions']+=1;continue
+                          event_ids.add(e['id']);counts[kind]+=1
+                  token=response.get('next_page_token')
+                  if not token:break
+                  if not isinstance(token,str) or token in pages:raise ValueError('PAGINATION_STATE')
+                  pages.add(token);p['page_token']=token
+                  time.sleep(1)
+              else:raise ValueError('BOUNDED_PAGINATION')
+              print(json.dumps({'status':'READ_ONLY_SIP_AND_CORPORATE_ACTION_CROSSCHECK',
+                       'positive_public_issuer_split_control_matched':True,'raw_sip_price_basis_crosscheck_passed':True,
+                       'marketwide_process_date_coverage_buckets':{k:bucket(v) for k,v in sorted(counts.items())},
+                       'provider_coverage_not_certification_of_absence':True,
+                       'symbol_rows_logged':False,'signal_or_order_created':False},sort_keys=True))
+          try:
+              run()
+          except Exception as e:
+              code=str(e)
+              if not re.fullmatch(r'[A-Za-z0-9_]+',code):code=type(e).__name__
+              print('READ_ONLY_COVERAGE_UNVERIFIED_'+code)
+              sys.exit(1)
+          PY
