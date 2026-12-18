@@ -71,7 +71,6 @@ jobs:
               close_only=complete and bydate[end][0]>=5 and sum(v[0]*v[1] for v in bydate.values())/20>=5_000_000
               return current,complete,liquid,close_only
           PUBLIC={
-           'sec':'https://www.sec.gov/files/company_tickers_exchange.json',
            'nasdaqlisted':'https://www.nasdaqtrader.com/dynamic/symdir/nasdaqlisted.txt',
            'otherlisted':'https://www.nasdaqtrader.com/dynamic/symdir/otherlisted.txt',
           }
@@ -93,14 +92,8 @@ jobs:
           def listing_groups(universe):
               vendor=collections.defaultdict(set)
               for symbol in universe:vendor[symbolkey(symbol)].add(symbol)
-              data=json.loads(public_source('sec'))
-              if data['fields']!=['cik','name','ticker','exchange']:raise RuntimeError('SEC_MAP_SCHEMA')
-              fmap=collections.defaultdict(set)
-              for c,_,t,e in data['data']:
-                  if e in ('NYSE','Nasdaq'):fmap[e,symbolkey(t)].add(int(c))
               groups=collections.defaultdict(set)
               expected_missing=collections.defaultdict(int)
-              issuer=collections.defaultdict(set)
               stamps={}
               for name in ('nasdaqlisted','otherlisted'):
                   venue='Nasdaq' if name=='nasdaqlisted' else 'NYSE'
@@ -117,14 +110,11 @@ jobs:
                       known=re.search(r'\b(?:WARRANTS?|RIGHTS?|PREFERRED|DEPOSITARY|DEPOSITORY|ADR|ADS|UNITS?|BONDS?|DEBT)\b|\bLINKED NOTES?\b',suffix)
                       common=re.search(r'\b(?:COMMON|ORDINARY) (?:STOCK|SHARES?)\b',suffix)
                       kind='OTHER_EXPLICIT' if known else 'COMMON_OR_ORDINARY_EXPLICIT' if common else 'UNRESOLVED_TITLE'
-                      ciks=fmap[venue,symbolkey(base)]
                       matches=vendor[symbolkey(base)]
-                      if kind=='COMMON_OR_ORDINARY_EXPLICIT' and len(ciks)==1:
-                          issuer[next(iter(ciks))].add((base,venue))
-                      label=kind+'_CIK_'+('UNIQUE' if len(ciks)==1 else 'AMBIGUOUS_OR_MISSING')
+                      label=kind
                       if len(matches)==1: groups[label].update(matches)
                       else: expected_missing[label]+=1
-              return groups,expected_missing,stamps,sum(len(v)>1 for v in issuer.values())
+              return groups,expected_missing,stamps
           def audit():
               assets=read('assets',{'status':'active','asset_class':'us_equity','exchange':'NYSE,NASDAQ'})
               if not isinstance(assets,list) or not 1<=len(assets)<=10000:
@@ -144,7 +134,7 @@ jobs:
                   by_venue[entry['exchange']]+=1
               if len(universe)<1000 or len(by_venue)!=2:
                   raise RuntimeError('ASSET_UNIVERSE_UNEXPECTED')
-              groups,group_missing,stamps,multiple_cik=listing_groups(universe)
+              groups,group_missing,stamps
               all_symbols=sorted(universe|{'SPY'})
               current=set(); complete=set(); liquid=set(); replay_liquid=set()
               for i in range(0,len(all_symbols),100):
@@ -168,7 +158,7 @@ jobs:
                       if c: liquid.add(symbol)
                       if d: replay_liquid.add(symbol)
                   time.sleep(.65)
-              print(json.dumps({'status':'SIP_DIRECTORY_RECONCILIATION_COMPLETE','not_a_signal':True,'directory_timestamps_et':stamps,'possible_multi_common_issuers_bucket':f'{multiple_cik//10*10}-{multiple_cik//10*10+9}','groups':{k:{'matched_assets':bcount(g),'missing_vendor_match':bcount(range(group_missing[k])),'latest_session':bcount(g&current),'all_20_sessions':bcount(g&complete),'price_and_close_times_volume_pass':bcount(g&replay_liquid),'vw_difference':bcount(g&(liquid^replay_liquid))} for k,g in sorted(groups.items())}},sort_keys=True))
+              print(json.dumps({'status':'SIP_DIRECTORY_RECONCILIATION_COMPLETE','not_a_signal':True,'directory_timestamps_et':stamps,'groups':{k:{'matched_assets':bcount(g),'missing_vendor_match':bcount(range(group_missing[k])),'latest_session':bcount(g&current),'all_20_sessions':bcount(g&complete),'price_and_close_times_volume_pass':bcount(g&replay_liquid),'vw_difference':bcount(g&(liquid^replay_liquid))} for k,g in sorted(groups.items())}},sort_keys=True))
               print(json.dumps({'status':'SIP_COVERAGE_COMPLETE','listing_scope':'ALPACA_ACTIVE_NYSE_NASDAQ_NOT_COMMON_STOCK_CLASSIFIED','dates':[expected[0],end],'sessions':len(expected),'listing_count_bucket':bcount(universe),'latest_bar_bucket':bcount(current&universe),'complete_20_bucket':bcount(complete&universe),'missing_20_bucket':bcount(universe-complete),'liquidity_only_pass_bucket':bcount(liquid&universe),'skipped_symbol_shape':bool(rejected),'spy_benchmark_price_history':('SPY' in complete),'signal_or_trade_created':False},sort_keys=True))
           try:
               audit()
