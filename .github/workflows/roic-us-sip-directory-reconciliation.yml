@@ -134,7 +134,7 @@ jobs:
                   by_venue[entry['exchange']]+=1
               if len(universe)<1000 or len(by_venue)!=2:
                   raise RuntimeError('ASSET_UNIVERSE_UNEXPECTED')
-              groups,group_missing,stamps
+              groups,group_missing,stamps=listing_groups(universe)
               all_symbols=sorted(universe|{'SPY'})
               current=set(); complete=set(); liquid=set(); replay_liquid=set()
               for i in range(0,len(all_symbols),100):
