@@ -73,6 +73,21 @@ class TestEvidence(unittest.TestCase):
         with self.assertRaisesRegex(Unresolved,'INVALID_COMPONENT'):stmt(comp()).resolve(p)
         p=plan();p['reviewed_evidence']['lease_reference']='https://www.sec.gov/archives/another/accession.htm'
         with self.assertRaisesRegex(Unresolved,'MISSING_ORIGINAL_SCOPE'):stmt(comp()).resolve(p)
+    def test_comparative_nil_requires_hashed_same_accession_explicit_cell(self):
+        missing=[x for x in comp() if not (x[0]=='us-gaap:LongTermDebtNoncurrent' and x[1]=='p1')]
+        p=plan()
+        url=BASE+'exhibit.htm'
+        html='<table><tr><td>October 31,</td></tr><tr><td>2026</td><td>2025</td></tr><tr><td>Noncurrent term debt</td><td>70</td><td>—</td></tr></table>'.encode()
+        z={'tag':Q('LongTermDebtNoncurrent'),'period':DAYS[1],'url':url,'sha256':hashlib.sha256(html).hexdigest(),
+           'display_unit':'USD','row_label':'Noncurrent term debt'}
+        p['explicit_zero_cells']=[z]
+        out=stmt(missing).resolve(p,{url:html})
+        self.assertEqual(out['years'][DAYS[1]]['total_debt_usd'],'35')
+        self.assertEqual(out['years'][DAYS[1]]['facts_usd'][Q('LongTermDebtNoncurrent')],'0')
+        with self.assertRaisesRegex(Unresolved,'ZERO_SOURCE_HASH_MISMATCH'):stmt(missing).resolve(p,{url:b'no'})
+        wrong=html.replace(b'70',b'71')
+        p['explicit_zero_cells']=[{**z,'sha256':hashlib.sha256(wrong).hexdigest()}]
+        with self.assertRaisesRegex(Unresolved,'ZERO_COMPANION_MISMATCH'):stmt(missing).resolve(p,{url:wrong})
     def test_reject_unsafe_xml_even_when_hash_matches(self):
         raw=b'<!DOCTYPE test [<!ENTITY x SYSTEM "file:///tmp/should_not_open">]>'+debt_xml()
         with self.assertRaisesRegex(Unresolved,'UNSAFE_XML'):Statement(raw,receipt(raw),'2026-12-18')
