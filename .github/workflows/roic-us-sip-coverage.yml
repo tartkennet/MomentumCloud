@@ -70,7 +70,7 @@ jobs:
               liquid=complete and bydate[end][0]>=5 and sum(v[0]*v[1] for v in bydate.values())/20>=5_000_000
               return current,complete,liquid
           def audit():
-              if dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(end+'T16:16:00-05:00'):
+              if dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(end+'T00:00:00-05:00') + dt.timedelta(days=1,minutes=16):
                   raise RuntimeError('DELAYED_SIP_WINDOW_NOT_MATURE')
               assets=read('assets',{'status':'active','asset_class':'us_equity','exchange':'NYSE,NASDAQ'})
               if not isinstance(assets,list) or not 1<=len(assets)<=10000:
@@ -94,7 +94,7 @@ jobs:
               current=set(); complete=set(); liquid=set()
               for i in range(0,len(all_symbols),100):
                   batch=all_symbols[i:i+100]; by_symbol=collections.defaultdict(list); seen=set()
-                  p={'symbols':','.join(batch),'timeframe':'1Day','start':expected[0]+'T00:00:00-05:00','end':end+'T16:00:00-05:00','feed':'sip','adjustment':'raw','asof':end,'limit':5000,'sort':'asc'}
+                  p={'symbols':','.join(batch),'timeframe':'1Day','start':expected[0]+'T00:00:00-05:00','end':end+'T23:59:59-05:00','feed':'sip','adjustment':'raw','asof':end,'limit':5000,'sort':'asc'}
                   while True:
                       data=read('bars',p)
                       bars=data.get('bars') or {}
