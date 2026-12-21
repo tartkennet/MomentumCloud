@@ -1,4 +1,4 @@
-name: ROIC USA December 21 post-close SIP check
+name: ROIC USA SIP and SEC source linkage check
 on:
   push:
     branches:
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Fetch and check aggregate coverage (read-only)
+      - name: Match Alpaca SIP with SEC identities and filings (read-only)
         shell: bash
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
@@ -69,13 +69,46 @@ jobs:
               # raw SIP closing price times eligible reported bar volume.
               liquid=complete and bydate[end][0]>=5 and sum(v[0]*v[1] for v in bydate.values())/20>=5_000_000
               return current,complete,liquid
+          SEC_MAP='https://www.sec.gov/files/company_tickers_exchange.json'
+          SEC_INDEX='https://www.sec.gov/Archives/edgar/full-index/2026/QTR4/master.idx'
+          def sec_read(url, limit):
+              req=urllib.request.Request(url,headers={'User-Agent':'MomentumCloud public filings research','Accept':'*/*'},method='GET')
+              try:
+                  with opener.open(req,timeout=60) as f: out=f.read(limit+1)
+              except urllib.error.HTTPError as ex:
+                  raise RuntimeError(('SEC_SYMBOLS' if url==SEC_MAP else 'SEC_INDEX')+'_HTTP_'+str(ex.code)) from None
+              if not out or len(out)>limit: raise RuntimeError('SEC_RESPONSE_SIZE')
+              return out
+          def sec_intake():
+              doc=json.loads(sec_read(SEC_MAP,2_000_000))
+              fields=doc.get('fields',[])
+              if not {'cik','ticker','exchange'}<=set(fields): raise RuntimeError('SEC_SYMBOLS_SCHEMA')
+              multiple=collections.defaultdict(set)
+              for row in doc.get('data',[]):
+                  v=dict(zip(fields,row)); ticker=v['ticker']; name=str(v['exchange']).upper()
+                  if name in ('NYSE','NASDAQ') and shape.fullmatch(ticker or ''):
+                      multiple[(ticker,name)].add(str(int(v['cik'])))
+              by_pair={k:next(iter(v)) for k,v in multiple.items() if len(v)==1}
+              idx=sec_read(SEC_INDEX,36_000_000).decode('latin-1')
+              if 'CIK|Company Name|Form Type|Date Filed|Filename' not in idx[:2500]: raise RuntimeError('SEC_INDEX_SCHEMA')
+              existing=set()
+              for line in idx.splitlines():
+                  row=line.split('|')
+                  if len(row)!=5: continue
+                  cik,_,form,filed,source=row
+                  if form=='10-K' and cik.isdigit() and re.fullmatch(r'2026-[0-9]{2}-[0-9]{2}',filed) and filed<end and re.fullmatch(r'edgar/data/[0-9]+/[0-9]{10}-[0-9]{2}-[0-9]{6}\.txt',source) and source.split('/')[2]==cik:
+                      existing.add(cik)
+              if len(by_pair)<1000 or len(existing)<10: raise RuntimeError('SEC_INDEX_OR_TICKERS_INCOMPLETE')
+              return by_pair,existing
           def audit():
               if dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(end+'T16:16:00-05:00'):
                   raise RuntimeError('DELAYED_SIP_WINDOW_NOT_MATURE')
+              sec_by_pair,sec_with_quarterly_indexed_10k=sec_intake()
               assets=read('assets',{'status':'active','asset_class':'us_equity','exchange':'NYSE,NASDAQ'})
               if not isinstance(assets,list) or not 1<=len(assets)<=10000:
                   raise RuntimeError('ASSET_SHAPE_FAILED')
               universe=set()
+              listing_venue={}
               rejected=0
               by_venue=collections.Counter()
               for entry in assets:
@@ -87,6 +120,7 @@ jobs:
                   if symbol in universe:
                       raise RuntimeError('DUPLICATE_LISTING')
                   universe.add(symbol)
+                  listing_venue[symbol]=entry['exchange']
                   by_venue[entry['exchange']]+=1
               if len(universe)<1000 or len(by_venue)!=2:
                   raise RuntimeError('ASSET_UNIVERSE_UNEXPECTED')
@@ -112,7 +146,9 @@ jobs:
                       if b: complete.add(symbol)
                       if c: liquid.add(symbol)
                   time.sleep(.65)
-              print(json.dumps({'status':'SIP_POST_CLOSE_PROVISIONAL','extended_hours_may_affect_daily_bar':True,'listing_scope':'ALPACA_ACTIVE_NYSE_NASDAQ_NOT_COMMON_STOCK_CLASSIFIED','dates':[expected[0],end],'sessions':len(expected),'listing_count_bucket':bcount(universe),'latest_bar_bucket':bcount(current&universe),'complete_20_bucket':bcount(complete&universe),'missing_20_bucket':bcount(universe-complete),'liquidity_only_pass_bucket':bcount(liquid&universe),'skipped_symbol_shape':bool(rejected),'spy_benchmark_price_history':('SPY' in complete),'signal_or_trade_created':False},sort_keys=True))
+              joined={s:sec_by_pair.get((s,listing_venue[s])) for s in complete&universe}
+              cross_count={s for s,cik in joined.items() if cik in sec_with_quarterly_indexed_10k}
+              print(json.dumps({'distinct_complete_bars_with_exact_sec_symbol_venue':bcount({s for s,cik in joined.items() if cik}),'complete_bars_with_q4_sec_10k_index_before_signal_day':bcount(cross_count),'filings_scope':'ORIGINAL_10K_INDEX_ONLY_Q4_NOT_FUNDAMENTAL_OR_ACCEPTANCE_TIME_VALIDATED','status':'SIP_SEC_IDENTITY_LINKAGE','extended_hours_may_affect_daily_bar':True,'listing_scope':'ALPACA_ACTIVE_NYSE_NASDAQ_NOT_COMMON_STOCK_CLASSIFIED','dates':[expected[0],end],'sessions':len(expected),'listing_count_bucket':bcount(universe),'latest_bar_bucket':bcount(current&universe),'complete_20_bucket':bcount(complete&universe),'missing_20_bucket':bcount(universe-complete),'liquidity_only_pass_bucket':bcount(liquid&universe),'skipped_symbol_shape':bool(rejected),'spy_benchmark_price_history':('SPY' in complete),'signal_or_trade_created':False},sort_keys=True))
           try:
               audit()
           except Exception as exc:
