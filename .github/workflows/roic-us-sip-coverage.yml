@@ -1,4 +1,4 @@
-name: ROIC USA SIP and SEC source linkage check
+name: ROIC USA live SIP and sealed official SEC index linkage
 on:
   push:
     branches:
@@ -9,8 +9,47 @@ permissions: {}
 jobs:
   read-only-coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 9
     steps:
+      - name: Generate one-time public receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -noenc -subj "/CN=MomentumCloud transfer ${GITHUB_RUN_ID}" -days 1 -keyout "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/receive.crt" >/dev/null 2>&1
+          base64 -w0 "$RUNNER_TEMP/receive.crt" > "$RUNNER_TEMP/receiver-public.b64"
+          printf '%s\n' "PUBLIC_RECEIVER=$(cat "$RUNNER_TEMP/receiver-public.b64")"
+      - name: Publish only the public receiver certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: roic-transfer-cert
+          path: ${{ runner.temp }}/receiver-public.b64
+          retention-days: 1
+      - name: Receive signed encrypted SEC index
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQS9KT3FxNkdUUzdFRi9oSDhBbTdRb3N6WU81empveVBndjFacjdZZERwTTQ9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
+          found=0
+          for i in $(seq 1 36); do
+            if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
+            sleep 7
+          done
+          if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          doc=json.loads((p/'envelope.json').read_text())
+          if doc['run_id']!=os.environ['GITHUB_RUN_ID']: raise ValueError('wrong run')
+          for k,n in [('ciphertext','sealed.der'),('signature','sealed.sig')]:
+              (p/n).write_bytes(base64.b64decode(doc[k],validate=True))
+          PY
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/sender.pub" -rawin -in "$RUNNER_TEMP/sealed.der" -sigfile "$RUNNER_TEMP/sealed.sig" >/dev/null
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed.der" -recip "$RUNNER_TEMP/receive.crt" -inkey "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/official-index.jsonl.gz"
+          rm -f "$RUNNER_TEMP"/receive.key
+          echo SEALED_INDEX_VERIFIED
       - name: Match Alpaca SIP with SEC identities and filings (read-only)
         shell: bash
         env:
@@ -69,36 +108,22 @@ jobs:
               # raw SIP closing price times eligible reported bar volume.
               liquid=complete and bydate[end][0]>=5 and sum(v[0]*v[1] for v in bydate.values())/20>=5_000_000
               return current,complete,liquid
-          SEC_MAP='https://www.sec.gov/files/company_tickers_exchange.json'
-          SEC_INDEX='https://www.sec.gov/Archives/edgar/full-index/2026/QTR4/master.idx'
-          def sec_read(url, limit):
-              req=urllib.request.Request(url,headers={'User-Agent':'MomentumCloud public filings research','Accept':'*/*'},method='GET')
-              try:
-                  with opener.open(req,timeout=60) as f: out=f.read(limit+1)
-              except urllib.error.HTTPError as ex:
-                  raise RuntimeError(('SEC_SYMBOLS' if url==SEC_MAP else 'SEC_INDEX')+'_HTTP_'+str(ex.code)) from None
-              if not out or len(out)>limit: raise RuntimeError('SEC_RESPONSE_SIZE')
-              return out
           def sec_intake():
-              doc=json.loads(sec_read(SEC_MAP,2_000_000))
-              fields=doc.get('fields',[])
-              if not {'cik','ticker','exchange'}<=set(fields): raise RuntimeError('SEC_SYMBOLS_SCHEMA')
-              multiple=collections.defaultdict(set)
-              for row in doc.get('data',[]):
-                  v=dict(zip(fields,row)); ticker=v['ticker']; name=str(v['exchange']).upper()
-                  if name in ('NYSE','NASDAQ') and shape.fullmatch(ticker or ''):
-                      multiple[(ticker,name)].add(str(int(v['cik'])))
-              by_pair={k:next(iter(v)) for k,v in multiple.items() if len(v)==1}
-              idx=sec_read(SEC_INDEX,36_000_000).decode('latin-1')
-              if 'CIK|Company Name|Form Type|Date Filed|Filename' not in idx[:2500]: raise RuntimeError('SEC_INDEX_SCHEMA')
-              existing=set()
-              for line in idx.splitlines():
-                  row=line.split('|')
-                  if len(row)!=5: continue
-                  cik,_,form,filed,source=row
-                  if form=='10-K' and cik.isdigit() and re.fullmatch(r'2026-[0-9]{2}-[0-9]{2}',filed) and filed<end and re.fullmatch(r'edgar/data/[0-9]+/[0-9]{10}-[0-9]{2}-[0-9]{6}\.txt',source) and source.split('/')[2]==cik:
-                      existing.add(cik)
-              if len(by_pair)<1000 or len(existing)<10: raise RuntimeError('SEC_INDEX_OR_TICKERS_INCOMPLETE')
+              import gzip
+              by_pair={}; existing=set()
+              with gzip.open(os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz'),'rt') as f:
+                  for line in f:
+                      v=json.loads(line)
+                      s,name,cik=v['ticker'],v['venue'],v['cik']
+                      k=(s,name)
+                      if k in by_pair or name not in ('NYSE','NASDAQ') or not shape.fullmatch(s) or not cik.isdigit():
+                          raise RuntimeError('SEC_TRANSFER_SCHEMA')
+                      by_pair[k]=cik
+                      for filed,accession in v['indexed_originals']:
+                          if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',filed) or filed>=end or not re.fullmatch(r'\d{10}-\d{2}-\d{6}',accession):
+                              raise RuntimeError('SEC_TRANSFER_FILING_INVALID')
+                          existing.add(cik)
+              if len(by_pair)<1000 or len(existing)<10: raise RuntimeError('SEC_TRANSFER_INDEX_INCOMPLETE')
               return by_pair,existing
           def audit():
               if dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(end+'T16:16:00-05:00'):
@@ -148,7 +173,7 @@ jobs:
                   time.sleep(.65)
               joined={s:sec_by_pair.get((s,listing_venue[s])) for s in complete&universe}
               cross_count={s for s,cik in joined.items() if cik in sec_with_quarterly_indexed_10k}
-              print(json.dumps({'distinct_complete_bars_with_exact_sec_symbol_venue':bcount({s for s,cik in joined.items() if cik}),'complete_bars_with_q4_sec_10k_index_before_signal_day':bcount(cross_count),'filings_scope':'ORIGINAL_10K_INDEX_ONLY_Q4_NOT_FUNDAMENTAL_OR_ACCEPTANCE_TIME_VALIDATED','status':'SIP_SEC_IDENTITY_LINKAGE','extended_hours_may_affect_daily_bar':True,'listing_scope':'ALPACA_ACTIVE_NYSE_NASDAQ_NOT_COMMON_STOCK_CLASSIFIED','dates':[expected[0],end],'sessions':len(expected),'listing_count_bucket':bcount(universe),'latest_bar_bucket':bcount(current&universe),'complete_20_bucket':bcount(complete&universe),'missing_20_bucket':bcount(universe-complete),'liquidity_only_pass_bucket':bcount(liquid&universe),'skipped_symbol_shape':bool(rejected),'spy_benchmark_price_history':('SPY' in complete),'signal_or_trade_created':False},sort_keys=True))
+              print(json.dumps({'distinct_complete_bars_with_exact_sec_symbol_venue':bcount({s for s,cik in joined.items() if cik}),'complete_bars_with_sec_10k_index_before_signal_day':bcount(cross_count),'filings_scope':'ORIGINAL_10K_INDEX_ONLY_SEVEN_QUARTERS_NOT_FUNDAMENTAL_OR_ACCEPTANCE_TIME_VALIDATED','status':'SIP_SEC_IDENTITY_LINKAGE','extended_hours_may_affect_daily_bar':True,'listing_scope':'ALPACA_ACTIVE_NYSE_NASDAQ_NOT_COMMON_STOCK_CLASSIFIED','dates':[expected[0],end],'sessions':len(expected),'listing_count_bucket':bcount(universe),'latest_bar_bucket':bcount(current&universe),'complete_20_bucket':bcount(complete&universe),'missing_20_bucket':bcount(universe-complete),'liquidity_only_pass_bucket':bcount(liquid&universe),'skipped_symbol_shape':bool(rejected),'spy_benchmark_price_history':('SPY' in complete),'signal_or_trade_created':False},sort_keys=True))
           try:
               audit()
           except Exception as exc:
