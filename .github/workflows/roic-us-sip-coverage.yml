@@ -1,4 +1,4 @@
-name: ROIC USA historical SIP coverage check
+name: ROIC USA December 21 post-close SIP check
 on:
   push:
     branches:
@@ -42,7 +42,7 @@ jobs:
                       if count==2:
                           raise RuntimeError(route+'_NETWORK') from None
                   time.sleep(2**(count+1))
-          expected=tuple('2026-11-20 2026-11-23 2026-11-24 2026-11-25 2026-11-27 2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-07 2026-12-08 2026-12-09 2026-12-10 2026-12-11 2026-12-14 2026-12-15 2026-12-16 2026-12-17 2026-12-18'.split())
+          expected=tuple('2026-11-23 2026-11-24 2026-11-25 2026-11-27 2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-07 2026-12-08 2026-12-09 2026-12-10 2026-12-11 2026-12-14 2026-12-15 2026-12-16 2026-12-17 2026-12-18 2026-12-21'.split())
           end=expected[-1]
           tz=ZoneInfo('America/New_York')
           shape=re.compile(r'[A-Z0-9][A-Z0-9.\-/]{0,20}')
@@ -70,7 +70,7 @@ jobs:
               liquid=complete and bydate[end][0]>=5 and sum(v[0]*v[1] for v in bydate.values())/20>=5_000_000
               return current,complete,liquid
           def audit():
-              if dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(end+'T00:00:00-05:00') + dt.timedelta(days=1,minutes=16):
+              if dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(end+'T16:16:00-05:00'):
                   raise RuntimeError('DELAYED_SIP_WINDOW_NOT_MATURE')
               assets=read('assets',{'status':'active','asset_class':'us_equity','exchange':'NYSE,NASDAQ'})
               if not isinstance(assets,list) or not 1<=len(assets)<=10000:
@@ -94,7 +94,7 @@ jobs:
               current=set(); complete=set(); liquid=set()
               for i in range(0,len(all_symbols),100):
                   batch=all_symbols[i:i+100]; by_symbol=collections.defaultdict(list); seen=set()
-                  p={'symbols':','.join(batch),'timeframe':'1Day','start':expected[0]+'T00:00:00-05:00','end':end+'T23:59:59-05:00','feed':'sip','adjustment':'raw','asof':end,'limit':5000,'sort':'asc'}
+                  p={'symbols':','.join(batch),'timeframe':'1Day','start':expected[0]+'T00:00:00-05:00','end':end+'T16:00:00-05:00','feed':'sip','adjustment':'raw','asof':end,'limit':5000,'sort':'asc'}
                   while True:
                       data=read('bars',p)
                       bars=data.get('bars') or {}
@@ -112,7 +112,7 @@ jobs:
                       if b: complete.add(symbol)
                       if c: liquid.add(symbol)
                   time.sleep(.65)
-              print(json.dumps({'status':'SIP_COVERAGE_COMPLETE','listing_scope':'ALPACA_ACTIVE_NYSE_NASDAQ_NOT_COMMON_STOCK_CLASSIFIED','dates':[expected[0],end],'sessions':len(expected),'listing_count_bucket':bcount(universe),'latest_bar_bucket':bcount(current&universe),'complete_20_bucket':bcount(complete&universe),'missing_20_bucket':bcount(universe-complete),'liquidity_only_pass_bucket':bcount(liquid&universe),'skipped_symbol_shape':bool(rejected),'spy_benchmark_price_history':('SPY' in complete),'signal_or_trade_created':False},sort_keys=True))
+              print(json.dumps({'status':'SIP_POST_CLOSE_PROVISIONAL','extended_hours_may_affect_daily_bar':True,'listing_scope':'ALPACA_ACTIVE_NYSE_NASDAQ_NOT_COMMON_STOCK_CLASSIFIED','dates':[expected[0],end],'sessions':len(expected),'listing_count_bucket':bcount(universe),'latest_bar_bucket':bcount(current&universe),'complete_20_bucket':bcount(complete&universe),'missing_20_bucket':bcount(universe-complete),'liquidity_only_pass_bucket':bcount(liquid&universe),'skipped_symbol_shape':bool(rejected),'spy_benchmark_price_history':('SPY' in complete),'signal_or_trade_created':False},sort_keys=True))
           try:
               audit()
           except Exception as exc:
