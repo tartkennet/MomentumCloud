@@ -1,4 +1,4 @@
-name: ROIC USA live SIP and sealed official SEC index linkage
+name: ROIC USA SIP and exact original-facts diagnostic join
 on:
   push:
     branches:
@@ -110,7 +110,7 @@ jobs:
               return current,complete,liquid
           def sec_intake():
               import gzip
-              by_pair={}; existing=set()
+              by_pair={}; existing=set(); evidence={}
               with gzip.open(os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz'),'rt') as f:
                   for line in f:
                       v=json.loads(line)
@@ -119,16 +119,23 @@ jobs:
                       if k in by_pair or name not in ('NYSE','NASDAQ') or not shape.fullmatch(s) or not cik.isdigit():
                           raise RuntimeError('SEC_TRANSFER_SCHEMA')
                       by_pair[k]=cik
+                      h=v.get('header')
+                      if h:
+                          fd=dt.date.fromisoformat(h['filed_day']); period=dt.date.fromisoformat(h['period_end'])
+                          accepted=dt.datetime.fromisoformat(h['accepted_at'].replace('Z','+00:00'))
+                          if [h['filed_day'],h['accession']] not in v['indexed_originals'] or fd>=dt.date.fromisoformat(end) or not 0<=(dt.date.fromisoformat(end)-period).days<=540 or not accepted.tzinfo or accepted>dt.datetime.fromisoformat(end+'T21:00:00+00:00'):
+                              raise RuntimeError('SEC_TRANSFER_HEADER_INVALID')
+                          evidence[k]=(v['exact_facts'] is True,v['core_two_periods'] is True,v['diagnostic_exclusion'] is True)
                       for filed,accession in v['indexed_originals']:
                           if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',filed) or filed>=end or not re.fullmatch(r'\d{10}-\d{2}-\d{6}',accession):
                               raise RuntimeError('SEC_TRANSFER_FILING_INVALID')
                           existing.add(cik)
               if len(by_pair)<1000 or len(existing)<10: raise RuntimeError('SEC_TRANSFER_INDEX_INCOMPLETE')
-              return by_pair,existing
+              return by_pair,existing,evidence
           def audit():
-              if dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(end+'T16:16:00-05:00'):
+              if dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(end+'T00:00:00-05:00') + dt.timedelta(days=1,minutes=16):
                   raise RuntimeError('DELAYED_SIP_WINDOW_NOT_MATURE')
-              sec_by_pair,sec_with_quarterly_indexed_10k=sec_intake()
+              sec_by_pair,sec_with_quarterly_indexed_10k,sec_evidence=sec_intake()
               assets=read('assets',{'status':'active','asset_class':'us_equity','exchange':'NYSE,NASDAQ'})
               if not isinstance(assets,list) or not 1<=len(assets)<=10000:
                   raise RuntimeError('ASSET_SHAPE_FAILED')
@@ -153,7 +160,7 @@ jobs:
               current=set(); complete=set(); liquid=set()
               for i in range(0,len(all_symbols),100):
                   batch=all_symbols[i:i+100]; by_symbol=collections.defaultdict(list); seen=set()
-                  p={'symbols':','.join(batch),'timeframe':'1Day','start':expected[0]+'T00:00:00-05:00','end':end+'T16:00:00-05:00','feed':'sip','adjustment':'raw','asof':end,'limit':5000,'sort':'asc'}
+                  p={'symbols':','.join(batch),'timeframe':'1Day','start':expected[0]+'T00:00:00-05:00','end':end+'T23:59:59-05:00','feed':'sip','adjustment':'raw','asof':end,'limit':5000,'sort':'asc'}
                   while True:
                       data=read('bars',p)
                       bars=data.get('bars') or {}
@@ -173,7 +180,11 @@ jobs:
                   time.sleep(.65)
               joined={s:sec_by_pair.get((s,listing_venue[s])) for s in complete&universe}
               cross_count={s for s,cik in joined.items() if cik in sec_with_quarterly_indexed_10k}
-              print(json.dumps({'distinct_complete_bars_with_exact_sec_symbol_venue':bcount({s for s,cik in joined.items() if cik}),'complete_bars_with_sec_10k_index_before_signal_day':bcount(cross_count),'filings_scope':'ORIGINAL_10K_INDEX_ONLY_SEVEN_QUARTERS_NOT_FUNDAMENTAL_OR_ACCEPTANCE_TIME_VALIDATED','status':'SIP_SEC_IDENTITY_LINKAGE','extended_hours_may_affect_daily_bar':True,'listing_scope':'ALPACA_ACTIVE_NYSE_NASDAQ_NOT_COMMON_STOCK_CLASSIFIED','dates':[expected[0],end],'sessions':len(expected),'listing_count_bucket':bcount(universe),'latest_bar_bucket':bcount(current&universe),'complete_20_bucket':bcount(complete&universe),'missing_20_bucket':bcount(universe-complete),'liquidity_only_pass_bucket':bcount(liquid&universe),'skipped_symbol_shape':bool(rejected),'spy_benchmark_price_history':('SPY' in complete),'signal_or_trade_created':False},sort_keys=True))
+              matches={s:sec_evidence.get((s,listing_venue[s])) for s in complete&universe}
+              verified_headers={s for s,v in matches.items() if v is not None}
+              core={s for s,v in matches.items() if v is not None and v[0] and v[1]}
+              residual={s for s,v in matches.items() if v is not None and v[0] and v[1] and not v[2]}
+              print(json.dumps({'exact_header_eligible_20d':bcount(verified_headers),'exact_header_complete_and_core_diagnostic_20d':bcount(core),'core_without_standard_diagnostic_exclusion_and_liquidity':bcount(residual&liquid),'coverage_not_selection':True,'distinct_complete_bars_with_exact_sec_symbol_venue':bcount({s for s,cik in joined.items() if cik}),'complete_bars_with_sec_10k_index_before_signal_day':bcount(cross_count),'filings_scope':'ORIGINAL_10K_EXACT_ACCESSION_STANDARD_FACT_DIAGNOSTICS_NOT_CERTIFIED_ACCOUNTING_OR_DEBT','status':'SIP_SEC_EXACT_FACT_DIAGNOSTIC_LINKAGE','daily_bar_extended_hours_complete_provider_format':True,'listing_scope':'ALPACA_ACTIVE_NYSE_NASDAQ_NOT_COMMON_STOCK_CLASSIFIED','dates':[expected[0],end],'sessions':len(expected),'listing_count_bucket':bcount(universe),'latest_bar_bucket':bcount(current&universe),'complete_20_bucket':bcount(complete&universe),'missing_20_bucket':bcount(universe-complete),'liquidity_only_pass_bucket':bcount(liquid&universe),'skipped_symbol_shape':bool(rejected),'spy_benchmark_price_history':('SPY' in complete),'signal_or_trade_created':False},sort_keys=True))
           try:
               audit()
           except Exception as exc:
