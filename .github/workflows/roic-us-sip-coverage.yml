@@ -9,7 +9,7 @@ permissions: {}
 jobs:
   read-only-coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 28
     steps:
       - name: Generate one-time public receiver certificate
         shell: bash
@@ -33,9 +33,9 @@ jobs:
           printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQS9KT3FxNkdUUzdFRi9oSDhBbTdRb3N6WU81empveVBndjFacjdZZERwTTQ9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
           url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
           found=0
-          for i in $(seq 1 36); do
+          for i in $(seq 1 90); do
             if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
-            sleep 7
+            sleep 15
           done
           if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
           python3 - <<'PY'
