@@ -1,4 +1,4 @@
-name: ROIC USA targeted source verified SIP auction and market-gate check
+name: ROIC USA targeted 85-source SIP and action reconciliation
 on:
   push:
     branches:
@@ -97,18 +97,24 @@ jobs:
               rows=doc['rows']; by={r['ticker']:r for r in rows}
               if len(by)!=len(rows) or not 1<=len(rows)<=100:raise RuntimeError('SOURCE_ROSTER')
               for s,r in by.items():
-                  if not re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',s) or r['venue'] not in ('NYSE','NASDAQ') or not validnum(r['shares']) or not r['shares_asof']<=r['share_filed']<'2026-12-21':raise RuntimeError('SOURCE_ROW')
-              symbols=','.join(sorted(by));expected='2026-11-23 2026-11-24 2026-11-25 2026-11-27 2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-07 2026-12-08 2026-12-09 2026-12-10 2026-12-11 2026-12-14 2026-12-15 2026-12-16 2026-12-17 2026-12-18 2026-12-21'.split()
-              if dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-22T00:16:00-05:00'):raise RuntimeError('WINDOW_NOT_MATURE')
+                  if not re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',s) or r['venue'] not in ('NYSE','NASDAQ') or not validnum(r['shares']) or not r['shares_asof']<=r['share_filed']<'2026-12-22':raise RuntimeError('SOURCE_ROW')
+              symbols=','.join(sorted(by));expected='2026-11-24 2026-11-25 2026-11-27 2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-07 2026-12-08 2026-12-09 2026-12-10 2026-12-11 2026-12-14 2026-12-15 2026-12-16 2026-12-17 2026-12-18 2026-12-21 2026-12-22'.split()
+              if dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-23T00:16:00-05:00'):raise RuntimeError('WINDOW_NOT_MATURE')
               assets=get('assets',{'status':'active','asset_class':'us_equity','exchange':'NYSE,NASDAQ'})
               active={(s.get('symbol'),s.get('exchange')) for s in assets if s.get('status')=='active'}
               bars=pages('bars',{'symbols':symbols,'timeframe':'1Day','start':expected[0]+'T00:00:00-05:00','end':expected[-1]+'T23:59:59-05:00','feed':'sip','adjustment':'raw','asof':expected[-1],'limit':5000,'sort':'asc'},'bars')
               au=None; action=None; errors=[]
-              try:au=pages('auction',{'symbols':symbols,'start':'2026-12-21','end':'2026-12-22','asof':'2026-12-22','feed':'sip','limit':10000,'sort':'asc'},'auctions')
-              except RuntimeError as e:errors.append(str(e))
-              try:action=pages('actions',{'symbols':symbols,'start':min(r['shares_asof'] for r in rows),'end':'2026-12-22','types':'reverse_split,forward_split,unit_split,stock_dividend,spin_off,cash_merger,stock_merger,stock_and_cash_merger,name_change,rights_distribution,redemption,worthless_removal','data_quality':'all','limit':1000},'corporate_actions')
+              try:action=pages('actions',{'symbols':symbols,'start':min(r['shares_asof'] for r in rows),'end':'2026-12-22','types':'reverse_split,forward_split,unit_split,stock_dividend,spin_off,cash_merger,stock_merger,stock_and_cash_merger,name_change,rights_distribution,redemption,worthless_removal,partial_call,reorganization','data_quality':'all','limit':1000},'corporate_actions')
               except RuntimeError as e:errors.append(str(e))
               cnt=collections.Counter()
+              notices=collections.defaultdict(list); unidentified=0
+              if action is not None:
+                  for kind,records in action.items():
+                      for a in records:
+                          syms={v for k,v in a.items() if isinstance(v,str) and k.endswith('symbol')}&set(by)
+                          if not syms:unidentified+=1;continue
+                          for name in syms:notices[name].append((kind,a.get('ex_date') or a.get('effective_date')))
+                  cnt['unidentified_action_records']=unidentified
               for s,r in by.items():
                   if (s,r['venue']) not in active:cnt['asset_mismatch']+=1;continue
                   cnt['asset_match']+=1;daily={}
@@ -124,6 +130,10 @@ jobs:
                   cnt['raw_liquidity_pass']+=1
                   if raw*r['shares']>=1e9:cnt['cap_diagnostic_pass']+=1
                   else:cnt['cap_diagnostic_fail']+=1;continue
+                  if action is not None and not unidentified:
+                      if any(not date or r['shares_asof']<=date<=expected[-1] for kind,date in notices[s]):cnt['post_cover_action_quarantine']+=1
+                      elif r.get('reported_share_decimals')=='INF':cnt['exact_cover_no_reported_action_diagnostic']+=1
+                      else:cnt['reported_share_rounding_or_unchecked']+=1
                   if au is not None:
                       v=[a for a in au.get(s,[]) if a.get('d')==expected[-1]]
                       v22=[a for a in au.get(s,[]) if a.get('d')=='2026-12-22']
@@ -138,8 +148,10 @@ jobs:
                       if p22 is not None:cnt['official_primary_close_22']+=1
               if action is not None:
                   cnt['action_records_returned']=sum(len(a) for a in action.values())
+                  for kind,records in action.items():
+                      if re.fullmatch(r'[a-z_]{3,40}',kind):cnt['action_type_'+kind]=len(records)
                   cnt['action_response_available']=1
-              print(json.dumps({'status':'SEC_ORIGINAL_SUBSET_SIP_AUCTION_DIAGNOSTIC_NOT_RANK','input_public_source_sha256':doc['audit_sha256'],'source_rows':len(rows),'count':dict(cnt),'errors':errors,'signal_or_trade_created':False,'not_full_universe':True,'no_raw_market_prices_or_symbols_disclosed':True},sort_keys=True))
+              print(json.dumps({'status':'SEC_ORIGINAL_SUBSET_SIP_ACTION_DIAGNOSTIC_NOT_RANK','input_public_source_sha256':doc['audit_sha256'],'source_rows':len(rows),'count':dict(cnt),'errors':errors,'signal_or_trade_created':False,'not_full_universe':True,'no_raw_market_prices_or_symbols_disclosed':True},sort_keys=True))
           try:calculate()
           except Exception as exc:
               v=str(exc);print('TARGETED_PROBE_FAILED_'+(v if type(exc)==RuntimeError and re.fullmatch(r'[A-Za-z0-9_]+',v) else type(exc).__name__));sys.exit(1)
