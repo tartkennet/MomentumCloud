@@ -1,0 +1,151 @@
+name: Quarterly momentum historical SIP trade condition reconciliation
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/quarter-quality-trade-condition-reconcile.yml
+permissions: {}
+jobs:
+  read-only-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Generate one-time public receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -noenc -subj "/CN=MomentumCloud transfer ${GITHUB_RUN_ID}" -days 1 -keyout "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/receive.crt" >/dev/null 2>&1
+          base64 -w0 "$RUNNER_TEMP/receive.crt" > "$RUNNER_TEMP/receiver-public.b64"
+          printf '%s\n' "PUBLIC_RECEIVER=$(cat "$RUNNER_TEMP/receiver-public.b64")"
+      - name: Publish only the public receiver certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: roic-transfer-cert
+          path: ${{ runner.temp }}/receiver-public.b64
+          retention-days: 1
+      - name: Receive signed encrypted dated historical roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQWM4T08rc2Y5ckN5bzJWSGlFYStoVXZVcTNpRi9FM3JtWHlFcjBzallCVmM9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
+          found=0
+          for i in $(seq 1 90); do
+            if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
+            sleep 15
+          done
+          if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          doc=json.loads((p/'envelope.json').read_text())
+          if doc['run_id']!=os.environ['GITHUB_RUN_ID']: raise ValueError('wrong run')
+          for k,n in [('ciphertext','sealed.der'),('signature','sealed.sig')]:
+              (p/n).write_bytes(base64.b64decode(doc[k],validate=True))
+          PY
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/sender.pub" -rawin -in "$RUNNER_TEMP/sealed.der" -sigfile "$RUNNER_TEMP/sealed.sig" >/dev/null
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed.der" -recip "$RUNNER_TEMP/receive.crt" -inkey "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/official-index.jsonl.gz"
+          rm -f "$RUNNER_TEMP"/receive.key
+          echo SEALED_INDEX_VERIFIED
+      - name: Read-only documented sale condition reconciliation
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,gzip,re,time,datetime as dt,collections,urllib.request,urllib.parse,urllib.error,decimal
+          from zoneinfo import ZoneInfo
+          D=decimal.Decimal;tz=ZoneInfo('America/New_York')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+          def fetch(route,p):
+           url='https://data.alpaca.markets/v2/stocks/'+route
+           for i in range(3):
+            try:
+             time.sleep(.35)
+             with opener.open(urllib.request.Request(url+'?'+urllib.parse.urlencode(p),headers=headers),timeout=45) as f:return json.load(f,parse_float=D)
+            except urllib.error.HTTPError as ex:
+             if ex.code not in (429,500,502,503,504) or i==2:raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+             time.sleep(65 if ex.code==429 else 2**(i+1))
+            except (urllib.error.URLError,TimeoutError):
+             if i==2:raise RuntimeError(route+'_NETWORK') from None
+             time.sleep(2**(i+1))
+          def iterate(route,p,s):
+           seen=set()
+           for _ in range(150):
+            d=fetch(route,p);v=d.get(route)
+            if not isinstance(v,dict) or set(v)-{s}:raise RuntimeError(route+'_SCHEMA')
+            for r in v.get(s,[]):yield r
+            token=d.get('next_page_token')
+            if not token:return
+            if token in seen:raise RuntimeError(route+'_PAGINATION')
+            seen.add(token);p={**p,'page_token':token}
+           raise RuntimeError(route+'_PAGE_LIMIT')
+          def stamp(d,t):return dt.datetime.combine(d,t,tzinfo=tz).isoformat()
+          def utc(s):return dt.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(tz)
+          def positive(v):return isinstance(v,(int,D)) and D(v).is_finite() and v>0
+          def run():
+           with gzip.open(os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz'),'rt') as f:doc=json.load(f)
+           assert doc['schema']=='quarter_quality_20220331_source_subset_v1' and doc['no_holdout'] is True
+           rows=sorted(doc['rows'],key=lambda r:r['ticker']);assert len(rows)==11
+           # Fixed alphabetical second candidate, regardless of observed outcomes; March training window only.
+           row=rows[1];s=row['ticker'];assert re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',s)
+           dates=[dt.date(2022,3,i) for i in range(4,32) if dt.date(2022,3,i).weekday()<5];assert len(dates)==20
+           props={'symbols':s,'feed':'sip','asof':'2022-03-31','limit':10000,'sort':'asc'}
+           raw_total=D(0);bar_total=D(0);eligible_total=D(0);narrow_total=D(0);counts=collections.Counter();cond=collections.Counter();differences=[];vwap_reconciliation=[]
+           # Alpaca Market Data FAQ tape-specific table, regular time only; reject unknown codes.
+           volmap={'A':set(' BCEFHIKLNOPRTUVXZ4567'), 'B':set(' BCEFHIKLNOPRTUVXZ4567'), 'C':set('@ABCD FGHIKLNOPRTUVWXYZ4567'.replace(' ',''))}
+           pricegreen={'A':set(' EFKLOX56'),'B':set(' EFKLOX56'),'C':set('@ABDFKLOXY56')}
+           blocked=set('MQ9'); late=set('LZPGTU'); narrow=set(' @EFI KOXY56'.replace(' ',''))|{' '}
+           for day in dates:
+            trade_turn=D(0);bar_turn=D(0);eligible_turn=D(0);narrow_turn=D(0);trade_volume=0;bar_volume=0;seen=set();byminute=collections.defaultdict(lambda:[0,D(0),0])
+            p={**props,'start':stamp(day,dt.time(9,30)),'end':stamp(day,dt.time(16))}
+            for t in iterate('trades',p,s):
+             z=utc(t['t'])
+             if z.date()!=day or not dt.time(9,30)<=z.time()<=dt.time(16):raise RuntimeError('TRADE_RANGE')
+             if not positive(t.get('p')) or not positive(t.get('s')) or not isinstance(t.get('s'),int):raise RuntimeError('TRADE_VALUE')
+             if not isinstance(t.get('c'),list) or not isinstance(t.get('i'),int) or not isinstance(t.get('x'),str):raise RuntimeError('TRADE_SCHEMA')
+             key=(t['t'],t.get('z'),t['x'],t['i'])
+             if key in seen:counts['duplicate_key_rows']+=1;continue
+             seen.add(key);counts['trade_rows']+=1;cond.update(t['c'])
+             if 'correction' in t or 'r' in t or 'correction_type' in t:counts['correction_field_rows']+=1
+             if z.time()==dt.time(16):counts['exact_1600_rows']+=1
+             trade_turn+=D(t['p'])*t['s'];trade_volume+=t['s']
+             tape=t.get('z');cs=set(t['c']);minute=z.replace(second=0,microsecond=0)
+             if tape not in volmap or not cs or cs-(volmap[tape]|blocked):counts['unknown_or_mismatched_condition_rows']+=1;continue
+             if cs&blocked:counts['volume_ineligible_rows']+=1;continue
+             if cs&set('TU'):counts['extended_condition_inside_clock_rows']+=1
+             b=byminute[minute];b[0]+=t['s']
+             if cs<=pricegreen[tape]|{'T'}:b[1]+=D(t['p'])*t['s'];b[2]+=t['s']
+             if cs&set('TU'):continue
+             eligible_turn+=D(t['p'])*t['s'];counts['volume_eligible_rows']+=1
+             if cs<=narrow and not cs&late:narrow_turn+=D(t['p'])*t['s'];counts['narrow_regular_rows']+=1
+            for b in iterate('bars',{**p,'timeframe':'1Min','adjustment':'raw'},s):
+             z=utc(b['t'])
+             if z.date()!=day or not dt.time(9,30)<=z.time()<dt.time(16):continue
+             if not positive(b.get('vw')) or not positive(b.get('v')):raise RuntimeError('BAR_VALUE')
+             bar_turn+=D(b['vw'])*D(b['v']);bar_volume+=b['v']
+             m=byminute.get(z)
+             if m and m[0]==b['v']:counts['minute_volume_matches']+=1
+             if m and m[2]>0:
+              counts['compared_vwap_minutes']+=1
+              if abs(m[1]/m[2]-D(b['vw']))<=D('0.0001'):counts['vwap_matches_1e4']+=1
+              vwap_reconciliation.append(abs(m[1]/m[2]-D(b['vw'])))
+            if not trade_turn or not bar_turn:raise RuntimeError('MISSING_DAY')
+            if trade_volume==bar_volume:counts['volume_exact_days']+=1
+            if trade_turn==bar_turn:counts['turnover_exact_days']+=1
+            if trade_turn>bar_turn:counts['trade_greater_days']+=1
+            if trade_turn<bar_turn:counts['trade_lower_days']+=1
+            differences.append(abs(trade_turn/bar_turn-1)*100);raw_total+=trade_turn;bar_total+=bar_turn;eligible_total+=eligible_turn;narrow_total+=narrow_turn;counts['complete_days']+=1
+           # Historic correction status and sale conditions not certified merely by endpoint; aggregate diagnostics only.
+           print(json.dumps({'status':'SIP_CONDITION_RECONCILIATION_DIAGNOSTIC_NOT_CERTIFIED','volume_eligible_threshold_pass_diagnostic':eligible_total/20>=5000000,'narrow_regular_threshold_pass_diagnostic':narrow_total/20>=5000000,'mean_abs_vwap_error_rounded':round(float(sum(vwap_reconciliation)/len(vwap_reconciliation)),6) if vwap_reconciliation else None,'counts':dict(counts),'distinct_condition_codes':len(cond),'mean_absolute_daily_difference_pct_rounded':round(float(sum(differences)/len(differences)),3),'raw_threshold_pass_diagnostic':raw_total/20>=5000000,'minute_threshold_pass_diagnostic':bar_total/20>=5000000,'historical_correction_status_unproven':True,'holdout_unopened':True,'no_individual_market_data':True},sort_keys=True))
+          try:run()
+          except Exception as e:
+           print('PROBE_FAILED_'+(str(e) if type(e)==RuntimeError and re.fullmatch(r'[A-Z_a-z0-9]+',str(e)) else type(e).__name__));raise SystemExit(1)
+          PY
