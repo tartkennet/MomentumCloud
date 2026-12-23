@@ -79,17 +79,19 @@ jobs:
                       if i==2:raise RuntimeError('NETWORK') from None
                       time.sleep(2**(i+1))
           def fetch(syms,start,end,adjustment):
-              result=collections.defaultdict(dict);p={'symbols':','.join(syms),'timeframe':'1Day','start':daystamp(start,dt.time.min),'end':daystamp(end,dt.time(23,59,59)),'asof':'2022-03-31','adjustment':adjustment,'feed':'sip','limit':10000,'sort':'asc'};seen=set()
+              result=collections.defaultdict(dict); bad=set(); diag=collections.Counter();p={'symbols':','.join(syms),'timeframe':'1Day','start':daystamp(start,dt.time.min),'end':daystamp(end,dt.time(23,59,59)),'asof':'2022-03-31','adjustment':adjustment,'feed':'sip','limit':10000,'sort':'asc'};seen=set()
               while True:
                   d=get(p)
                   for s,rows in d.get('bars',{}).items():
                       if s not in syms:raise RuntimeError('UNREQUESTED_SYMBOL')
                       for b in rows:
                           stamp=dt.datetime.fromisoformat(b['t'].replace('Z','+00:00')).astimezone(tz).date().isoformat()
-                          if stamp in result[s] or not start<=stamp<=end or not all(type(b[k]) in (int,float) and math.isfinite(b[k]) and b[k]>0 for k in ('o','h','l','c','v')):raise RuntimeError('INVALID_OR_DUPLICATE')
+                          if stamp in result[s]:bad.add(s);diag['duplicate']+=1;continue
+                          if not start<=stamp<=end:bad.add(s);diag['out_of_interval']+=1;continue
+                          if not all(type(b.get(k)) in (int,float) and math.isfinite(b[k]) and b[k]>0 for k in ('o','h','l','c','v')):bad.add(s);diag['invalid_number']+=1;continue
                           result[s][stamp]=(b['c'],b['v'])
                   token=d.get('next_page_token')
-                  if not token:return result
+                  if not token:return result,bad,diag
                   if token in seen or len(seen)>25:raise RuntimeError('PAGINATION')
                   seen.add(token);p['page_token']=token
           with gzip.open(os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz'),'rt') as f:doc=json.load(f)
@@ -104,12 +106,14 @@ jobs:
           for i in range(0,len(syms),180):
               batch=syms[i:i+180]
               try:
-                  daily=fetch(batch,min(expected),max(expected),'raw')
-                  anc=[fetch(batch,d,d,'split') for d in anchors]
+                  daily,dbad,ddiag=fetch(batch,min(expected),max(expected),'raw')
+                  ar=[fetch(batch,d,d,'split') for d in anchors];anc=[x[0] for x in ar];abad=set().union(*(x[1] for x in ar));cnt.update(ddiag)
+                  for x in ar:cnt.update(x[2])
               except RuntimeError as err:
                   errors[str(err)]+=1;cnt['batch_unresolved']+=len(batch);continue
               for s in batch:
                   cnt['checked_symbols']+=1
+                  if s in dbad or s in abad:cnt['quarantined_invalid_symbol']+=1;continue
                   if set(daily.get(s,{}))!=expected:cnt['incomplete_raw_20']+=1;continue
                   cnt['complete_raw_20']+=1
                   if daily[s]['2022-03-31'][0]<5 or sum(c*v for c,v in daily[s].values())/20<5e6:cnt['price_adv_fail']+=1;continue
