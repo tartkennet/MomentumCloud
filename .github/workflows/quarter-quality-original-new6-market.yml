@@ -1,0 +1,151 @@
+name: Quarterly momentum historical new six source subset market audit
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/quarter-quality-original-new6-market.yml
+permissions: {}
+jobs:
+  read-only-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Generate one-time public receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -noenc -subj "/CN=MomentumCloud transfer ${GITHUB_RUN_ID}" -days 1 -keyout "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/receive.crt" >/dev/null 2>&1
+          base64 -w0 "$RUNNER_TEMP/receive.crt" > "$RUNNER_TEMP/receiver-public.b64"
+          printf '%s\n' "PUBLIC_RECEIVER=$(cat "$RUNNER_TEMP/receiver-public.b64")"
+      - name: Publish only the public receiver certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: roic-transfer-cert
+          path: ${{ runner.temp }}/receiver-public.b64
+          retention-days: 1
+      - name: Receive signed encrypted dated historical roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQTRFa1k5VUZNc2YrSXdqVXZkSXZCSVRDSS9IVXQrMHd5UndRTDQyek84a3M9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
+          found=0
+          for i in $(seq 1 90); do
+            if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
+            sleep 15
+          done
+          if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          doc=json.loads((p/'envelope.json').read_text())
+          if doc['run_id']!=os.environ['GITHUB_RUN_ID']: raise ValueError('wrong run')
+          for k,n in [('ciphertext','sealed.der'),('signature','sealed.sig')]:
+              (p/n).write_bytes(base64.b64decode(doc[k],validate=True))
+          PY
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/sender.pub" -rawin -in "$RUNNER_TEMP/sealed.der" -sigfile "$RUNNER_TEMP/sealed.sig" >/dev/null
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed.der" -recip "$RUNNER_TEMP/receive.crt" -inkey "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/official-index.jsonl.gz"
+          rm -f "$RUNNER_TEMP"/receive.key
+          echo SEALED_INDEX_VERIFIED
+      - name: Original subset market gate read-only
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,gzip,math,re,time,datetime as dt,collections,urllib.request,urllib.parse,urllib.error,decimal
+          from zoneinfo import ZoneInfo
+          D=decimal.Decimal;tz=ZoneInfo('America/New_York')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          def get(route,p):
+           url={'bars':'https://data.alpaca.markets/v2/stocks/bars','actions':'https://data.alpaca.markets/v1/corporate-actions'}[route]
+           headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+           for i in range(3):
+            try:
+             with opener.open(urllib.request.Request(url+'?'+urllib.parse.urlencode(p),headers=headers),timeout=45) as f:return json.load(f,parse_float=D)
+            except urllib.error.HTTPError as ex:
+             if ex.code not in (429,500,502,503,504) or i==2:raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+             time.sleep(65 if ex.code==429 else 2**(i+1))
+            except (urllib.error.URLError,TimeoutError):
+             if i==2:raise RuntimeError(route+'_NETWORK') from None
+             time.sleep(2**(i+1))
+          def pages(route,p,field):
+           out=collections.defaultdict(list);seen=set()
+           for _ in range(30):
+            d=get(route,p);v=d.get(field)
+            if not isinstance(v,dict):raise RuntimeError(route+'_SCHEMA')
+            for k,r in v.items():
+             if not isinstance(r,list):raise RuntimeError(route+'_ROWS')
+             out[k].extend(r)
+            token=d.get('next_page_token')
+            if not token:return out
+            if token in seen:raise RuntimeError(route+'_PAGINATION')
+            seen.add(token);p={**p,'page_token':token}
+           raise RuntimeError(route+'_PAGE_LIMIT')
+          def stamp(d,t):return dt.datetime.combine(dt.date.fromisoformat(d),t,tzinfo=tz).isoformat()
+          def timed(s):return dt.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(tz)
+          def positive(v):return isinstance(v,(int,D)) and D(v).is_finite() and v>0
+          def run():
+           with gzip.open(os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz'),'rt') as f:doc=json.load(f)
+           assert doc['schema']=='quarter_quality_20220331_source_subset_v1' and doc['no_holdout'] is True
+           rows=doc['rows'];by={r['ticker']:r for r in rows};assert len(by)==len(rows)==6
+           assert all(re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',s) and r['shares']>0 and r['shares_asof']<=r['filed']<='2022-03-31' for s,r in by.items())
+           syms=','.join(sorted(by));expected={'2022-03-%02d'%i for i in range(4,32) if dt.date(2022,3,i).weekday()<5};assert len(expected)==20
+           start,end=min(expected),max(expected);common={'symbols':syms,'feed':'sip','asof':end,'limit':10000,'sort':'asc'}
+           def bars(start,end,tf,adj):return pages('bars',{**common,'timeframe':tf,'adjustment':adj,'start':stamp(start,dt.time.min),'end':stamp(end,dt.time(23,59,59))},'bars')
+           raw=bars(start,end,'1Day','raw')
+           anchors=['2021-02-26','2021-08-31','2021-11-30','2022-02-28']
+           adjusted=[bars(d,d,'1Day','split') for d in anchors]
+           # Read actual SIP minute bars and retain only [09:30,16:00); do not conflate full-day bars with regular session.
+           minute=bars(start,end,'1Min','raw')
+           try:
+            actions=pages('actions',{'symbols':syms,'start':min(r['shares_asof'] for r in rows),'end':end,'types':'reverse_split,forward_split,unit_split,stock_dividend,spin_off,cash_merger,stock_merger,stock_and_cash_merger,name_change,rights_distribution,redemption,worthless_removal,partial_call,reorganization','data_quality':'all','limit':1000},'corporate_actions');action_error=None
+           except RuntimeError as err:actions=None;action_error=str(err)
+           notices=collections.defaultdict(list);unidentified=0
+           if actions is not None:
+            for kind,records in actions.items():
+             for a in records:
+              names={v for k,v in a.items() if isinstance(v,str) and k.endswith('symbol')}&set(by)
+              if not names:unidentified+=1
+              for s in names:notices[s].append(a.get('ex_date') or a.get('effective_date'))
+           cnt=collections.Counter()
+           for s,r in by.items():
+            series={}
+            for b in raw.get(s,[]):
+             t=timed(b['t']).date().isoformat()
+             if t in series or not all(positive(b.get(k)) for k in ('o','h','l','c','v')):series={};break
+             series[t]=b
+            if set(series)!=expected:cnt['raw_daily_unresolved']+=1;continue
+            cnt['raw_daily_complete']+=1
+            price=D(series[end]['c']);cap=price*D(r['shares'])
+            if price<5:cnt['price_fail']+=1;continue
+            if cap<D(1000000000):cnt['cap_diagnostic_fail']+=1;continue
+            cnt['price_and_cap_diagnostic_pass']+=1
+            if not all(len(m.get(s,[]))==1 and timed(m[s][0]['t']).date().isoformat()==d and positive(m[s][0].get('c')) for d,m in zip(anchors,adjusted)):cnt['anchor_unresolved']+=1;continue
+            cnt['split_anchor_complete']+=1
+            seen=set();turn=collections.defaultdict(D);low=collections.defaultdict(D);minutes=collections.Counter();bad=False
+            for b in minute.get(s,[]):
+             t=timed(b['t']);d=t.date().isoformat()
+             if d not in expected or not(dt.time(9,30)<=t.time()<dt.time(16,0)):continue
+             if t in seen or not all(positive(b.get(k)) for k in ('l','h','v','vw')) or not D(b['l'])<=D(b['vw'])<=D(b['h']):bad=True;break
+             seen.add(t);minutes[d]+=1;turn[d]+=D(b['vw'])*D(b['v']);low[d]+=D(b['l'])*D(b['v'])
+            if bad or set(turn)!=expected:cnt['minute_unresolved']+=1;continue
+            cnt['regular_minute_all_20']+=1
+            if any(minutes[d]<350 for d in expected):cnt['minute_sparse_diagnostic_only']+=1
+            if sum(turn.values())/20<D(5000000):cnt['regular_vwap_adv_fail_diagnostic']+=1;continue
+            cnt['regular_vwap_adv_pass_diagnostic']+=1
+            if sum(low.values())/20<D(5000000):cnt['regular_low_times_volume_boundary']+=1;continue
+            cnt['regular_low_volume_proxy_pass_diagnostic']+=1
+            if actions is None or unidentified or any(not v or r['shares_asof']<=v<=end for v in notices[s]):cnt['cover_action_quarantine']+=1;continue
+            cnt['core_price_cap_adv_anchor_no_reported_action_diagnostic']+=1
+           print(json.dumps({'status':'HISTORICAL_ORIGINAL_SUBSET_MARKET_DIAGNOSTIC_NOT_RANK','counts':dict(cnt),'source_rows':len(rows),'unidentified_action_records':unidentified,'action_response_available':actions is not None,'action_error':action_error,'strict_trade_level_turnover_not_proven':True,'holdout_unopened':True,'no_individual_market_data':True},sort_keys=True))
+          try:run()
+          except Exception as e:
+           print('PROBE_FAILED_'+(str(e) if type(e)==RuntimeError and re.fullmatch(r'[A-Za-z0-9_]+',str(e)) else type(e).__name__));raise SystemExit(1)
+          PY
