@@ -1,0 +1,54 @@
+name: Quarterly quality momentum historical source coverage only
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/quarter-quality-history-source-check.yml
+permissions: {}
+jobs:
+  source-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify historical data access without reading strategy returns
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json,os,urllib.request,urllib.parse,urllib.error,datetime as dt,collections,math
+          from zoneinfo import ZoneInfo
+          assert os.environ.get('ALPACA_API_KEY') and os.environ.get('ALPACA_SECRET_KEY')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+          def probe(start,end,asof,syms):
+              params={'symbols':','.join(syms),'timeframe':'1Day','start':start+'T00:00:00-05:00','end':end+'T23:59:59-05:00','asof':asof,'adjustment':'raw','feed':'sip','limit':10000}
+              counts=collections.Counter(); dates=collections.defaultdict(set); pages=0; invalid=0; seen=set()
+              while True:
+                  req=urllib.request.Request('https://data.alpaca.markets/v2/stocks/bars?'+urllib.parse.urlencode(params),headers=headers,method='GET')
+                  try:
+                      with opener.open(req,timeout=30) as f:d=json.load(f)
+                  except urllib.error.HTTPError as ex:return {'http':ex.code,'input_symbols':len(syms)}
+                  except (urllib.error.URLError,TimeoutError):return {'network_error':True}
+                  pages+=1
+                  for s,rows in d.get('bars',{}).items():
+                      if s not in syms:invalid+=1;continue
+                      for r in rows:
+                          day=dt.datetime.fromisoformat(r['t'].replace('Z','+00:00')).astimezone(ZoneInfo('America/New_York')).date().isoformat()
+                          if day in dates[s] or not start<=day<=end or not all(type(r[k]) in (int,float) and math.isfinite(r[k]) and r[k]>0 for k in ('o','h','l','c','v')):invalid+=1;continue
+                          dates[s].add(day);counts[s]+=1
+                  token=d.get('next_page_token')
+                  if not token:break
+                  if token in seen or pages>30:raise RuntimeError('PAGINATION')
+                  seen.add(token);params['page_token']=token
+              return {'http':200,'input_symbols':len(syms),'symbols_returned':len(counts),'all_bar_count':sum(counts.values()),'min_bars':min(counts.values(),default=0),'max_bars':max(counts.values(),default=0),'symbols_with_first_day':sum(start in v for v in dates.values()),'symbols_with_last_day':sum(end in v for v in dates.values()),'invalid_or_duplicate':invalid,'pages':pages}
+          # Deterministic public, non-ranked sample only. SPY is benchmark coverage, not a holding.
+          stocks=['AAPL','MSFT','IBM','KO','WMT','JNJ']; benchmark=['SPY']
+          tests=[('warmup_2019_20','2019-12-31','2020-12-31','2020-12-31',stocks),('training_2021','2021-01-04','2021-12-31','2021-12-31',stocks),('training_2022','2022-01-03','2022-12-30','2022-12-30',stocks),('training_2023','2023-01-03','2023-12-29','2023-12-29',stocks),('former_listing_2022','2022-01-03','2022-10-27','2022-10-27',['TWTR']),('former_listing_2023','2023-01-03','2023-03-09','2023-03-09',['SIVB']),('benchmark_2021_23','2021-01-04','2023-12-29','2023-12-29',benchmark)]
+          for name,start,end,asof,syms in tests:
+              print(json.dumps({'test':name,**probe(start,end,asof,syms),'no_individual_prices_or_returns':True},sort_keys=True))
+          PY
