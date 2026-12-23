@@ -1,0 +1,122 @@
+name: Quarterly momentum 2022 training market data coverage only
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/quarter-quality-training-market-coverage.yml
+permissions: {}
+jobs:
+  read-only-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Generate one-time public receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -noenc -subj "/CN=MomentumCloud transfer ${GITHUB_RUN_ID}" -days 1 -keyout "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/receive.crt" >/dev/null 2>&1
+          base64 -w0 "$RUNNER_TEMP/receive.crt" > "$RUNNER_TEMP/receiver-public.b64"
+          printf '%s\n' "PUBLIC_RECEIVER=$(cat "$RUNNER_TEMP/receiver-public.b64")"
+      - name: Publish only the public receiver certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: roic-transfer-cert
+          path: ${{ runner.temp }}/receiver-public.b64
+          retention-days: 1
+      - name: Receive signed encrypted dated historical roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQU5TcVdScVpDWjl4ZFpGTDRoSi9zNzRGS1FIYmlEQk9jeHhuV2FNSU5yUUE9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
+          found=0
+          for i in $(seq 1 90); do
+            if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
+            sleep 15
+          done
+          if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          doc=json.loads((p/'envelope.json').read_text())
+          if doc['run_id']!=os.environ['GITHUB_RUN_ID']: raise ValueError('wrong run')
+          for k,n in [('ciphertext','sealed.der'),('signature','sealed.sig')]:
+              (p/n).write_bytes(base64.b64decode(doc[k],validate=True))
+          PY
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/sender.pub" -rawin -in "$RUNNER_TEMP/sealed.der" -sigfile "$RUNNER_TEMP/sealed.sig" >/dev/null
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed.der" -recip "$RUNNER_TEMP/receive.crt" -inkey "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/official-index.jsonl.gz"
+          rm -f "$RUNNER_TEMP"/receive.key
+          echo SEALED_INDEX_VERIFIED
+      - name: Compute coverage only, no returns or rank
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json,os,gzip,urllib.request,urllib.parse,urllib.error,datetime as dt,collections,math,time,re
+          from zoneinfo import ZoneInfo
+          assert os.environ.get('ALPACA_API_KEY') and os.environ.get('ALPACA_SECRET_KEY')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+          tz=ZoneInfo('America/New_York')
+          def daystamp(s,h):
+              return dt.datetime.combine(dt.date.fromisoformat(s),h,tzinfo=tz).isoformat()
+          def get(p):
+              req=urllib.request.Request('https://data.alpaca.markets/v2/stocks/bars?'+urllib.parse.urlencode(p),method='GET',headers=headers)
+              for i in range(3):
+                  try:
+                      with opener.open(req,timeout=30) as f:return json.load(f)
+                  except urllib.error.HTTPError as ex:
+                      if ex.code not in (429,500,502,503,504) or i==2:raise RuntimeError('HTTP_'+str(ex.code)) from None
+                      time.sleep(65 if ex.code==429 else 2**(i+1))
+                  except (urllib.error.URLError,TimeoutError):
+                      if i==2:raise RuntimeError('NETWORK') from None
+                      time.sleep(2**(i+1))
+          def fetch(syms,start,end,adjustment):
+              result=collections.defaultdict(dict);p={'symbols':','.join(syms),'timeframe':'1Day','start':daystamp(start,dt.time.min),'end':daystamp(end,dt.time(23,59,59)),'asof':'2022-03-31','adjustment':adjustment,'feed':'sip','limit':10000,'sort':'asc'};seen=set()
+              while True:
+                  d=get(p)
+                  for s,rows in d.get('bars',{}).items():
+                      if s not in syms:raise RuntimeError('UNREQUESTED_SYMBOL')
+                      for b in rows:
+                          stamp=dt.datetime.fromisoformat(b['t'].replace('Z','+00:00')).astimezone(tz).date().isoformat()
+                          if stamp in result[s] or not start<=stamp<=end or not all(type(b[k]) in (int,float) and math.isfinite(b[k]) and b[k]>0 for k in ('o','h','l','c','v')):raise RuntimeError('INVALID_OR_DUPLICATE')
+                          result[s][stamp]=(b['c'],b['v'])
+                  token=d.get('next_page_token')
+                  if not token:return result
+                  if token in seen or len(seen)>25:raise RuntimeError('PAGINATION')
+                  seen.add(token);p['page_token']=token
+          with gzip.open(os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz'),'rt') as f:doc=json.load(f)
+          assert doc['schema']=='quarter_momentum_train_20220331_coverage_v1' and doc['date']=='2022-03-31' and doc['no_holdout'] is True
+          by={s:c for s,c in doc['roster']}; quality=set(doc['positive_public_source_ciks'])
+          assert len(by)==len(doc['roster'])==4813 and len(quality)==689
+          assert all(re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',s) and re.fullmatch(r'[0-9]{1,10}',c) for s,c in by.items())
+          expected={'2022-03-%02d'%i for i in range(4,32) if dt.date(2022,3,i).weekday()<5};assert len(expected)==20
+          anchors=['2021-02-26','2021-08-31','2021-11-30','2022-02-28']
+          cnt=collections.Counter();errors=collections.Counter()
+          syms=sorted(by)
+          for i in range(0,len(syms),180):
+              batch=syms[i:i+180]
+              try:
+                  daily=fetch(batch,min(expected),max(expected),'raw')
+                  anc=[fetch(batch,d,d,'split') for d in anchors]
+              except RuntimeError as err:
+                  errors[str(err)]+=1;cnt['batch_unresolved']+=len(batch);continue
+              for s in batch:
+                  cnt['checked_symbols']+=1
+                  if set(daily.get(s,{}))!=expected:cnt['incomplete_raw_20']+=1;continue
+                  cnt['complete_raw_20']+=1
+                  if daily[s]['2022-03-31'][0]<5 or sum(c*v for c,v in daily[s].values())/20<5e6:cnt['price_adv_fail']+=1;continue
+                  cnt['price_adv_pass']+=1
+                  if not all(d in a.get(s,{}) for d,a in zip(anchors,anc)):cnt['incomplete_anchors']+=1;continue
+                  cnt['complete_split_anchors_and_liquidity']+=1
+                  if by[s] in quality:cnt['preliminary_positive_source_overlap_not_quality_pass']+=1
+              time.sleep(0.5)
+          print(json.dumps({'status':'TRAINING_COVERAGE_ONLY_NO_RANK','roster':len(by),'counts':dict(cnt),'errors':dict(errors),'bar_source':'Alpaca SIP','holdout_unopened':True,'no_individual_prices_or_returns':True},sort_keys=True))
+          PY
