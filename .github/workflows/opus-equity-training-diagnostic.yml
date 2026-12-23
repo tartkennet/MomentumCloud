@@ -1,0 +1,87 @@
+name: Opus daily equity adaptation training diagnostics only
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/opus-equity-training-diagnostic.yml
+permissions: {}
+jobs:
+  price-only-training:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Independently implement fixed two rules, aggregate results
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json,os,math,statistics,collections,urllib.request,urllib.parse,urllib.error,datetime as dt
+          from zoneinfo import ZoneInfo
+          assert os.environ.get('ALPACA_API_KEY') and os.environ.get('ALPACA_SECRET_KEY')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          op=urllib.request.build_opener(NoRedirect)
+          stocks=['AAPL','MSFT','IBM','KO','WMT','JNJ']; syms=stocks+['SPY']
+          headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+          p={'symbols':','.join(syms),'timeframe':'1Day','start':'2019-12-31T00:00:00-05:00','end':'2023-12-29T23:59:59-05:00','asof':'2023-12-29','feed':'sip','adjustment':'split','limit':10000,'sort':'asc'}
+          bars=collections.defaultdict(dict);seen=set()
+          while True:
+              req=urllib.request.Request('https://data.alpaca.markets/v2/stocks/bars?'+urllib.parse.urlencode(p),method='GET',headers=headers)
+              try:
+                  with op.open(req,timeout=30) as f:d=json.load(f)
+              except urllib.error.HTTPError as ex:raise RuntimeError('HTTP_'+str(ex.code)) from None
+              for s,rows in d.get('bars',{}).items():
+                  if s not in syms:raise RuntimeError('UNREQUESTED_SYMBOL')
+                  for r in rows:
+                      day=dt.datetime.fromisoformat(r['t'].replace('Z','+00:00')).astimezone(ZoneInfo('America/New_York')).date().isoformat()
+                      if day in bars[s] or not '2019-12-31'<=day<='2023-12-29' or not all(type(r[k]) in (int,float) and math.isfinite(r[k]) and r[k]>0 for k in ('o','h','l','c','v')):raise RuntimeError('INVALID_OR_DUPLICATE')
+                      bars[s][day]=(r['o'],r['c'])
+              token=d.get('next_page_token')
+              if not token:break
+              if token in seen or len(seen)>6:raise RuntimeError('PAGINATION')
+              seen.add(token);p['page_token']=token
+          days=sorted(bars['SPY'])
+          assert len(days)==1007 and all(set(bars[s])==set(days) for s in syms)
+          def signal(h,rule):
+              n=50 if rule=='trend50' else 24
+              if len(h)<n:return False
+              z=h[-n:];m=statistics.mean(z)
+              if rule=='trend50':return z[-1]>m
+              sd=statistics.stdev(z)
+              return sd>0 and (z[-1]-m)/sd<-1.5
+          def buy(cash,px):
+              # Outlay is notional plus max($1, 0.25%) commission plus 0.30% other per side.
+              n=min((cash-1)/1.003,cash/1.0055)
+              if n<=0:return cash,0
+              cost=n+max(1,n*.0025)+n*.003
+              assert cost<=cash+1e-8
+              return max(0,cash-cost),n/px
+          def sell(cash,units,px):
+              if units<=0:return cash,0
+              n=units*px;return cash+n-max(1,n*.0025)-n*.003,0
+          def sim(symbols,idx,rule):
+              base=2370;slot=base/len(symbols);state={s:[slot,0] for s in symbols};buys=sells=0;peak=base;dd=0
+              hist={s:[bars[s][k][1] for k in days[:idx[0]]] for s in symbols}
+              for j,i in enumerate(idx):
+                  date=days[i];eq=0
+                  for s in symbols:
+                      cash,u=state[s];o,c=bars[s][date]
+                      desired=True if rule=='passive' else signal(hist[s],rule)
+                      if desired and u==0:
+                          cash,u=buy(cash,o)
+                          if u>0:buys+=1
+                      elif not desired and u>0:cash,u=sell(cash,u,o);sells+=1
+                      if j==len(idx)-1 and u>0:cash,u=sell(cash,u,c);sells+=1
+                      state[s]=[cash,u];eq+=cash+u*c;hist[s].append(c)
+                  peak=max(peak,eq);dd=max(dd,1-eq/peak)
+              return {'net_return':eq/base-1,'max_drawdown_daily':dd,'buys':buys,'sells':sells}
+          for start,end,count in [('2021-01-04','2021-12-31',252),('2022-01-03','2022-12-30',251),('2023-01-03','2023-12-29',250)]:
+              idx=[i for i,k in enumerate(days) if start<=k<=end]
+              assert len(idx)==count and days[idx[0]]==start and days[idx[-1]]==end and idx[0]>=50
+              result={rule:sim(stocks,idx,rule) for rule in ['trend50','snapback','passive']}
+              result['spy_benchmark']=sim(['SPY'],idx,'passive');result['cash']={'net_return':0,'max_drawdown_daily':0,'buys':0,'sells':0}
+              print(json.dumps({'status':'FIXED_TRAINING_PRICE_ONLY_NOT_OOS','year':start[:4],'sessions':count,'stocks':len(stocks),'results':result,'dividends_not_included':True,'fractional_USD_slots':True,'no_marketwide_claim':True},sort_keys=True))
+          PY
