@@ -1,0 +1,158 @@
+name: Astra one split price basis verification
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/astra-lowvol-2018q1-split-price-audit.yml
+permissions: {}
+jobs:
+  read-only-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Generate one-time public receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -noenc -subj "/CN=MomentumCloud transfer ${GITHUB_RUN_ID}" -days 1 -keyout "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/receive.crt" >/dev/null 2>&1
+          base64 -w0 "$RUNNER_TEMP/receive.crt" > "$RUNNER_TEMP/receiver-public.b64"
+          printf '%s\n' "PUBLIC_RECEIVER=$(cat "$RUNNER_TEMP/receiver-public.b64")"
+      - name: Publish only the public receiver certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: roic-transfer-cert
+          path: ${{ runner.temp }}/receiver-public.b64
+          retention-days: 1
+      - name: Receive signed encrypted dated historical roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQVB5WG1JcnpqYmFZTDlxN1Q1OTl3eTZPWlNnUnZaMHErMlFLMjd4akxHWUE9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
+          found=0
+          for i in $(seq 1 90); do
+            if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
+            sleep 15
+          done
+          if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          doc=json.loads((p/'envelope.json').read_text())
+          if doc['run_id']!=os.environ['GITHUB_RUN_ID']: raise ValueError('wrong run')
+          for k,n in [('ciphertext','sealed.der'),('signature','sealed.sig')]:
+              (p/n).write_bytes(base64.b64decode(doc[k],validate=True))
+          PY
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/sender.pub" -rawin -in "$RUNNER_TEMP/sealed.der" -sigfile "$RUNNER_TEMP/sealed.sig" >/dev/null
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed.der" -recip "$RUNNER_TEMP/receive.crt" -inkey "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/official-index.jsonl.gz"
+          rm -f "$RUNNER_TEMP"/receive.key
+          echo SEALED_INDEX_VERIFIED
+      - name: Frozen ordinary stock low volatility training only
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,gzip,re,time,datetime as dt,collections,urllib.request,urllib.parse,urllib.error,decimal,hashlib
+          from zoneinfo import ZoneInfo
+          D=decimal.Decimal;tz=ZoneInfo('America/New_York')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+          def fetch(route,p):
+           url='https://data.alpaca.markets/v2/stocks/'+route
+           for i in range(3):
+            try:
+             time.sleep(.35)
+             with opener.open(urllib.request.Request(url+'?'+urllib.parse.urlencode(p),headers=headers),timeout=45) as f:return json.load(f,parse_float=D)
+            except urllib.error.HTTPError as ex:
+             if ex.code not in (429,500,502,503,504) or i==2:raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+             time.sleep(65 if ex.code==429 else 2**(i+1))
+            except (urllib.error.URLError,TimeoutError):
+             if i==2:raise RuntimeError(route+'_NETWORK') from None
+             time.sleep(2**(i+1))
+          def iterate(route,p,s):
+           seen=set()
+           for _ in range(150):
+            d=fetch(route,p);v=d.get(route)
+            if not isinstance(v,dict) or set(v)-{s}:raise RuntimeError(route+'_SCHEMA')
+            yield from v.get(s,[])
+            token=d.get('next_page_token')
+            if not token:return
+            if token in seen:raise RuntimeError(route+'_PAGINATION')
+            seen.add(token);p={**p,'page_token':token}
+           raise RuntimeError(route+'_PAGE_LIMIT')
+          def stamp(d,t):return dt.datetime.combine(d,t,tzinfo=tz).isoformat()
+          def utc(s):return dt.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(tz)
+          def positive(v):return isinstance(v,(int,D)) and D(v).is_finite() and v>0
+          def run():
+           p=os.environ['RUNNER_TEMP']
+           with gzip.open(os.path.join(p,'official-index.jsonl.gz'),'rb') as f:raw=f.read()
+           doc=json.loads(raw);assert doc['schema']=='astra_lowvol_single_action_price_audit_v1' and doc['no_holdout'] is True
+           assert hashlib.sha256(raw).hexdigest()=='aec962a4b59ea79741ed8a5abd93d10c29a50e2720bd8330a2534eeecc63f8a6'
+           a=doc['action'];s=a['ticker'];assert re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',s) and a['source_identity']['primary_exchange']=='XNYS'
+           assert a['kind']=='forward_splits' and D(a['new_rate'])/D(a['old_rate'])==2
+           dates=[dt.date.fromisoformat(x) for x in doc['dates']];assert len(dates)==4
+           props={'symbols':s,'feed':'sip','asof':'2017-12-29','limit':10000,'sort':'asc'}
+           # Exact daily-open eligibility rule from successful NYSE tape A/B audit.
+           first_conditions=set('PZ4');always=set(' EFKLOX56');never=set('BCHIMNQRTUV79')
+           counts=collections.Counter();derived=[];firsts={};bars={}
+           for day in dates:
+            ds={}
+            for adjustment in ['raw','split']:
+             v=list(iterate('bars',{**props,'start':stamp(day,dt.time(0)),'end':stamp(day,dt.time(23,59,59)),'timeframe':'1Day','adjustment':adjustment},s))
+             v=[b for b in v if utc(b['t']).date()==day]
+             if len(v)!=1 or not all(positive(v[0].get(k)) for k in ('o','h','l','c','v')):raise RuntimeError('DAILY_OPEN')
+             ds[adjustment]=D(v[0]['o'])
+            bars[day]=ds;seen=set();eligible=[];pre=0;bad=0;dup=0;cor=0
+            for t in iterate('trades',{**props,'start':stamp(day,dt.time(9,25)),'end':stamp(day,dt.time(16,30))},s):
+             counts['reported_trades']+=1
+             z=utc(t['t'])
+             if z.date()!=day or not dt.time(9,25)<=z.time()<=dt.time(16,30):raise RuntimeError('TRADE_RANGE')
+             cs=set(t.get('c',[]));key=(t['t'],t.get('z'),t.get('x'),t.get('i'))
+             if key in seen:dup+=1;continue
+             seen.add(key)
+             if not positive(t.get('p')) or not positive(t.get('s')) or not isinstance(t['s'],int):counts['nontrade_or_invalid']+=1;continue
+             if 'z' in t and t['z'] not in ('A','B'):bad+=1;continue
+             if any(k in t for k in ('correction','r','correction_type')):cor+=1;continue
+             if not cs or cs-(always|first_conditions|never):bad+=1;continue
+             if cs&never:continue
+             if z.time()<dt.time(9,30):pre+=1;continue
+             if z.time()>=dt.time(16,0):continue
+             eligible.append((t['t'],D(t['p'])))
+            eligible.sort(key=lambda t:t[0]);ambig=False;tr=None
+            if eligible:
+             ts=eligible[0][0];same={p for t,p in eligible if t==ts}
+             if len(same)==1:tr=next(iter(same));firsts[day]=tr
+             else:ambig=True
+            q={'date':day.isoformat(),'complete_bars':True,'reported_eligible':len(eligible),'unknown':bad,'duplicates':dup,'correction_indicators':cor,'preopen_eligible':pre,'ambiguous':ambig,'split_over_raw_open':str(ds['split']/ds['raw']),'raw_matches_trade':tr==ds['raw'] if tr is not None else False,'split_matches_trade':tr==ds['split'] if tr is not None else False,'trade_over_raw_open':str(tr/ds['raw']) if tr is not None else None,'unambiguous_trade_scope':tr is not None and not (bad or dup or cor or pre or ambig)}
+            derived.append(q)
+           # Independent price-basis ratios only; no portfolio performance or raw values exported.
+           k0,k1=dates[0],dates[-1]
+           basis_ratio=(bars[k1]['split']/bars[k0]['split'])/(bars[k1]['raw']/bars[k0]['raw'])
+           out={'schema':'astra_single_split_price_basis_v1','input_sha256':hashlib.sha256(raw).hexdigest(),'run_id':os.environ['GITHUB_RUN_ID'],'derived':derived,'counts':dict(counts),'entry_exit_implied_split_factor':str(basis_ratio),'reported_split_factor':'2','factor_matches_within_1bp':abs(basis_ratio/2-1)<=D('.0001'),'holdout_unopened':True}
+           with open(os.path.join(p,'action-source.json'),'w') as f:json.dump(out,f,separators=(',',':'))
+           print(json.dumps({'status':'PRIVATE_DERIVED_PRICE_BASIS_ONLY','dates':len(derived),'raw_trade_matches':sum(x['raw_matches_trade'] for x in derived),'unambiguous_dates':sum(x['unambiguous_trade_scope'] for x in derived),'factor_matches_within_1bp':out['factor_matches_within_1bp'],'no_individual_market_data':True,'no_holdout':True}))
+          try:run()
+          except Exception as e:
+           print('PROBE_FAILED_'+(str(e) if type(e)==RuntimeError and re.fullmatch(r'[A-Z_a-z0-9]+',str(e)) else type(e).__name__));raise SystemExit(1)
+          PY
+      - name: Encrypt source metadata for owner private review
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUROekNDQWgrZ0F3SUJBZ0lVVnpsUnBMTjFTSDlQS1hFSnhEa2JYaE15Q2Y0d0RRWUpLb1pJaHZjTkFRRUwKQlFBd0t6RXBNQ2NHQTFVRUF3d2dVMmx1WjJ4bElHRmpkR2x2YmlCd2NtbGpaU0IyWlhKcFptbGpZWFJwYjI0dwpIaGNOTWpZeE1qSTBNVGswTkRVNVdoY05Nall4TWpJMU1UazBORFU1V2pBck1Ta3dKd1lEVlFRRERDQlRhVzVuCmJHVWdZV04wYVc5dUlIQnlhV05sSUhabGNtbG1hV05oZEdsdmJqQ0NBU0l3RFFZSktvWklodmNOQVFFQkJRQUQKZ2dFUEFEQ0NBUW9DZ2dFQkFMU042dHZJMTh5eGt0dnl3MEJjNGIyRnVBUkw0eUVMbTNRa0kvY2hRZWhTZTh5QQpnTkU3b016VDlCV2NoYW1qTjFNR1gxOUdxdngzeHFDNmI2aTZYU0VDc2d3WGxiNjlvRER2UGI3NE5hWUgxdkR3CkFjSlhkaU53SFRUc24rRUVqQ0tiU3hZaDU2WUJjZERDZFBibFlRY0NUSmc1TUVXODJDNmRSMG1zMCtWdExJbkcKMnk5NTA1RFZtWmtLYW1xamFHdUFwQUw2Y3pEcnA4bUR0NDZFazhTekxwbDhjdU8ybE15Sjg5eWNmTUo5RGZ0MQoxT0lHK2dkY3h2Vk4rY2Vud2M1WWFHSkJGQkQ3QzFEMlBVNWNDSUROMVdiNDFXNFlQL20wTjRhWkQ4TkxRVlRZCitzTW0vcDcwdnY3RHVrSnh0ZU9OUGRrRXplYjVSdjBFTzdjQXFkTUNBd0VBQWFOVE1GRXdIUVlEVlIwT0JCWUUKRkJOd1ZTMHVKcWp0eTJMY0tDM01YbVk3RzdlbE1COEdBMVVkSXdRWU1CYUFGQk53VlMwdUpxanR5MkxjS0MzTQpYbVk3RzdlbE1BOEdBMVVkRXdFQi93UUZNQU1CQWY4d0RRWUpLb1pJaHZjTkFRRUxCUUFEZ2dFQkFBWnBDbURCClRmWFQxalRFVzlzUTR2emRBSnNybzUyS2VadG5XbzliSUdENnYxUnBpZ0NmYkQ1ZkwwK05MLzlBcDMwV0RleTgKNVFxbG5NTWxVbFFteXVtYURRVUVRbjF4ejk0WGxyTjFVZDdaTUQ4ZmtnZTlsbXFIYUtjbjRPdWZGOS9IWk9icgpTN0V6ZlBnT1B6TFoyRHIxUElPYXdRek1oSUlLMlJ4U1BpN1FOUEhMQkx5bmFsNTYrbUVWekJXM2ZLaEloajdZCjdYVkIvcUVrVnJPZjJNSVhHdzhjNzFhRGZPaHUyQ2xGMzhGS0dUcFZYVnZBS3FsNVphQ24zSzVJcGl4MDdKU2oKMzBUR09VRHd2VVduNXRKK1pLZkIvSGJzYmdybXZKeWd1ZXFDUHU2MElyMDU5NEE3MmcxVzFjR3NHZTVJWGFYawpVY0ZjVnZLOUROdjVwYk09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K' | base64 -d > "$RUNNER_TEMP/return.crt"
+          openssl cms -encrypt -binary -aes-256-cbc -in "$RUNNER_TEMP/action-source.json" -outform DER -out "$RUNNER_TEMP/action-source.der" "$RUNNER_TEMP/return.crt"
+          rm -f "$RUNNER_TEMP/action-source.json" "$RUNNER_TEMP/official-index.jsonl.gz"
+      - name: Upload encrypted source metadata only
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-action-source
+          path: ${{ runner.temp }}/action-source.der
+          retention-days: 1
