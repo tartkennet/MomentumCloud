@@ -1,0 +1,224 @@
+name: Astra low volatility original frozen verified replay
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/astra-lowvol-2018q1-verified-replay.yml
+permissions: {}
+jobs:
+  read-only-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Generate one-time public receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -noenc -subj "/CN=MomentumCloud transfer ${GITHUB_RUN_ID}" -days 1 -keyout "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/receive.crt" >/dev/null 2>&1
+          base64 -w0 "$RUNNER_TEMP/receive.crt" > "$RUNNER_TEMP/receiver-public.b64"
+          printf '%s\n' "PUBLIC_RECEIVER=$(cat "$RUNNER_TEMP/receiver-public.b64")"
+      - name: Publish only the public receiver certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: roic-transfer-cert
+          path: ${{ runner.temp }}/receiver-public.b64
+          retention-days: 1
+      - name: Receive signed encrypted dated historical roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQXFLbk9SN25vdG5naU5qTXNBNGp6cTk4UXhhZXpMUVJpUnRSclBWZk9GbXM9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
+          found=0
+          for i in $(seq 1 90); do
+            if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
+            sleep 15
+          done
+          if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          doc=json.loads((p/'envelope.json').read_text())
+          if doc['run_id']!=os.environ['GITHUB_RUN_ID']: raise ValueError('wrong run')
+          for k,n in [('ciphertext','sealed.der'),('signature','sealed.sig')]:
+              (p/n).write_bytes(base64.b64decode(doc[k],validate=True))
+          PY
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/sender.pub" -rawin -in "$RUNNER_TEMP/sealed.der" -sigfile "$RUNNER_TEMP/sealed.sig" >/dev/null
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed.der" -recip "$RUNNER_TEMP/receive.crt" -inkey "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/official-index.jsonl.gz"
+          rm -f "$RUNNER_TEMP"/receive.key
+          echo SEALED_INDEX_VERIFIED
+      - name: Frozen ordinary stock low volatility training only
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,gzip,math,re,time,datetime as dt,collections,urllib.request,urllib.parse,urllib.error,decimal
+          from zoneinfo import ZoneInfo
+          D=decimal.Decimal;tz=ZoneInfo('America/New_York')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          def get(route,p):
+           url={'bars':'https://data.alpaca.markets/v2/stocks/bars','actions':'https://data.alpaca.markets/v1/corporate-actions','trades':'https://data.alpaca.markets/v2/stocks/trades'}[route]
+           headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+           for i in range(3):
+            try:
+             with opener.open(urllib.request.Request(url+'?'+urllib.parse.urlencode(p),headers=headers),timeout=45) as f:return json.load(f,parse_float=D)
+            except urllib.error.HTTPError as ex:
+             if ex.code not in (429,500,502,503,504) or i==2:raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+             time.sleep(65 if ex.code==429 else 2**(i+1))
+            except (urllib.error.URLError,TimeoutError):
+             if i==2:raise RuntimeError(route+'_NETWORK') from None
+             time.sleep(2**(i+1))
+          def pages(route,p,field):
+           out=collections.defaultdict(list);seen=set()
+           for _ in range(30):
+            d=get(route,p);v=d.get(field)
+            if not isinstance(v,dict):raise RuntimeError(route+'_SCHEMA')
+            for k,r in v.items():
+             if not isinstance(r,list):raise RuntimeError(route+'_ROWS')
+             out[k].extend(r)
+            token=d.get('next_page_token')
+            if not token:return out
+            if token in seen:raise RuntimeError(route+'_PAGINATION')
+            seen.add(token);p={**p,'page_token':token}
+           raise RuntimeError(route+'_PAGE_LIMIT')
+          def stamp(d,t):return dt.datetime.combine(dt.date.fromisoformat(d),t,tzinfo=tz).isoformat()
+          def stamp(d,t):return dt.datetime.combine(dt.date.fromisoformat(d),t,tzinfo=tz).isoformat()
+          def timed(s):return dt.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(tz)
+          def positive(v):return isinstance(v,(int,D)) and D(v).is_finite() and v>0
+          def dates(start,end):
+           a=dt.date.fromisoformat(start);b=dt.date.fromisoformat(end)
+           return [(a+dt.timedelta(days=i)).isoformat() for i in range((b-a).days+1) if (a+dt.timedelta(days=i)).weekday()<5 and (a+dt.timedelta(days=i)).isoformat() not in ('2017-11-23','2017-12-25')]
+          def roundtrip(cash,a,b):
+           slip=D('.0005');fx=D('.0025');rate=D('.0025');budget=cash/(1+fx);q=min((budget-1)/(a*(1+slip)),budget/(a*(1+slip)*(1+rate)))
+           gross=q*b*(1-slip);return (gross-max(D(1),gross*rate))*(1-fx)
+          def independent(cash,a,b):
+           p=a*D('1.0005');budget=cash/D('1.0025');fee=max(D(1),budget*D('.0025')/D('1.0025'));quantity=(budget-fee)/p;proceeds=quantity*b*D('.9995')
+           return (proceeds-max(D(1),proceeds*D('.0025')))*D('.9975')
+          def run():
+           import statistics,hashlib
+           p=os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz')
+           with gzip.open(p,'rb') as f:raw=f.read()
+           doc=json.loads(raw);assert doc['schema']=='astra_lowvol_verified_replay_v1' and doc['no_holdout'] is True
+           assert hashlib.sha256(raw).hexdigest()=='e1f942dc1626acaddc7f27fc4e4cf996efb049d2fe877c11cc54ac61764a62bf'
+           proof=doc['source_action'];audit=doc['price_audit'];assert doc['issuer_proof_sha256']=='580c7928a19b2fbbbcac54c4340872646848973eb59720287c1235dbde0bd211' and audit['run_id']=='51655447102' and len(audit['derived'])==4 and all(x['raw_matches_trade'] and x['unambiguous_trade_scope'] for x in audit['derived'])
+           doc=doc['frozen_roster'];assert hashlib.sha256(json.dumps(doc,separators=(',',':')).encode()).hexdigest()=='5cd2999b8f928ff896264f9cd5d01b4264162a3f26e92ffa7012825b39269a5a'
+           rows=doc['rows'];assert len(rows)==len({r['ticker'] for r in rows})==len({r['cik'] for r in rows})==120
+           assert sorted(r['i'] for r in rows)==list(range(120))
+           assert all(r['primary_exchange'] in ('XNYS','XNAS') and re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',r['ticker']) for r in rows)
+           syms=[r['ticker'] for r in rows];cnt=collections.Counter();cnt['frozen_symbols']=len(syms)
+           warm=dates('2017-09-29','2017-12-29');assert len(warm)==64
+           def bars(batch,d1,d2,adj):
+            return pages('bars',{'symbols':','.join(batch),'feed':'sip','asof':'2017-12-29','limit':10000,'sort':'asc','timeframe':'1Day','adjustment':adj,'start':stamp(d1,dt.time.min),'end':stamp(d2,dt.time(23,59,59))},'bars')
+           def typed(series,exp):
+            q={}
+            for b in series:
+             day=timed(b['t']).date().isoformat()
+             if day in q or day not in exp or not all(positive(b.get(k)) for k in ('o','h','l','c','v')):return None
+             q[day]=b
+            return q if set(q)==set(exp) else None
+           base_actions='stock_dividend,spin_off,cash_merger,stock_merger,stock_and_cash_merger,name_change,rights_distribution,redemption,worthless_removal,partial_call,reorganization'
+           def actions(batch,start,end,types):
+            a=pages('actions',{'symbols':','.join(batch),'start':start,'end':end,'types':types,'data_quality':'all','limit':1000},'corporate_actions')
+            s=set(batch);affected=set()
+            for kind,rs in a.items():
+             for v in rs:
+              names={q for k,q in v.items() if isinstance(q,str) and k.endswith('symbol')}&s
+              if not names:raise RuntimeError('ACTION_IDENTITY_UNRESOLVED')
+              affected|=names
+            return affected
+           scores={}
+           for j in range(0,len(syms),40):
+            batch=syms[j:j+40];r=bars(batch,warm[0],warm[-1],'raw');a=bars(batch,warm[0],warm[-1],'split');bad=actions(batch,warm[0],warm[-1],base_actions);cnt['warm_action_affected']+=len(bad)
+            for s in batch:
+             x=typed(r.get(s,[]),warm);y=typed(a.get(s,[]),warm)
+             if x is None or y is None:cnt['raw_or_split_incomplete']+=1;continue
+             cnt['complete_warm']+=1
+             if x[warm[-1]]['c']<5 or sum(D(x[d]['c'])*D(x[d]['v']) for d in warm[-20:])/20<D(5000000):cnt['price_proxy_fail']+=1;continue
+             if s in bad:cnt['warm_action_quarantine']+=1;continue
+             ret=[math.log(float(D(y[db]['c'])/D(y[da]['c']))) for da,db in zip(warm,warm[1:])];assert len(ret)==63
+             vol=statistics.pstdev(ret);avg=sum(ret)/len(ret);var=sum((v-avg)**2 for v in ret)/len(ret)
+             assert abs(vol*vol-var)<1e-12
+             scores[s]=(vol,var)
+           cnt['eligible']=len(scores);assert cnt['complete_warm']==112 and cnt['eligible']==77
+           if len(scores)<60:print(json.dumps({'status':'SCREEN_COVERAGE_FAIL','counts':dict(cnt),'no_holdout':True}));return
+           low=sorted(scores,key=lambda s:(scores[s][0],s))[:10];high=sorted(scores,key=lambda s:(-scores[s][0],s))[:10]
+           assert low==sorted(scores,key=lambda s:(scores[s][1],s))[:10] and high==sorted(scores,key=lambda s:(-scores[s][1],s))[:10]
+           assert len(set(low+high))==20
+           locked=low+high+['SPY'];cnt['rank_locked']=20
+           # No outcome price has been retrieved. Verify possible nondividend actions without substitutions.
+           # Data-only repair; process-date range may include actions not effective during hold.
+           acts=pages('actions',{'symbols':','.join(locked),'start':'2018-01-02','end':'2018-04-02','types':'reverse_split,forward_split,unit_split,'+base_actions,'data_quality':'all','limit':1000},'corporate_actions')
+           split={v:D(1) for v in locked};unresolved=0;counts=collections.Counter();seen=set()
+           for kind,events in acts.items():
+            for v in events:
+             counts[kind]+=1
+             names={q for k,q in v.items() if isinstance(q,str) and k.endswith('symbol')}&set(locked)
+             date=v.get('ex_date') or v.get('effective_date')
+             if len(names)!=1 or not date or not v.get('id') or v.get('id') in seen:
+              unresolved+=1;continue
+             seen.add(v['id']);sym=next(iter(names))
+             if not '2018-01-02'<date<='2018-04-02':
+              counts['outside_holding_ex_date']+=1;continue
+             old,new=v.get('old_rate'),v.get('new_rate')
+             if kind!='forward_splits' or not positive(old) or not positive(new) or D(new)<=D(old) or any(v.get(k) and v.get(k)!=sym for k in ('old_symbol','new_symbol','symbol')):
+              unresolved+=1;continue
+             assert sym==proof['ticker'] and date==proof['ex_or_effective_date'] and str(old)==proof['old_rate'] and str(new)==proof['new_rate'] and v.get('id')==proof['id']
+             split[sym]*=D(new)/D(old);counts['forward_splits_exact']+=1
+           if unresolved:print(json.dumps({'status':'LOCKED_ACTION_CONFIRMED_UNRESOLVED','action_type_counts':dict(counts),'unresolved':unresolved,'counts':dict(cnt),'no_holdout':True}));return
+           start='2018-01-02';end='2018-04-02'
+           # Query two disjoint opening dates, not interim bars or unused validation.
+           a=bars(locked,start,start,'raw');b=bars(locked,end,end,'raw');op={}
+           for s in locked:
+            x=typed(a.get(s,[]),[start]);y=typed(b.get(s,[]),[end])
+            if x is None or y is None:continue
+            op[s]=(D(x[start]['o']),D(y[end]['o']))
+           # Independently reverify actual raw openings using the same tape A/B first-eligible trade rule.
+           affected=[s for s in locked if split[s]!=1]
+           assert affected==[proof['ticker']] and split[affected[0]]==2 and counts['forward_splits_exact']==1
+           def first_trade(s,d):
+            first_conditions=set('PZ4');always=set(' EFKLOX56');never=set('BCHIMNQRTUV79')
+            tt=pages('trades',{'symbols':s,'feed':'sip','asof':'2017-12-29','limit':10000,'sort':'asc','start':stamp(d,dt.time(9,25)),'end':stamp(d,dt.time(16,30))},'trades')
+            seen=set();ok=[]
+            for t in tt.get(s,[]):
+             z=timed(t['t'])
+             assert z.date().isoformat()==d and dt.time(9,25)<=z.time()<=dt.time(16,30)
+             key=(t['t'],t.get('z'),t.get('x'),t.get('i'))
+             if key in seen:return None
+             seen.add(key)
+             if not positive(t.get('p')) or not positive(t.get('s')) or not isinstance(t.get('s'),int):continue
+             cs=set(t.get('c',[]))
+             if t.get('z') not in ('A','B') or any(k in t for k in ('correction','r','correction_type')) or not cs or cs-(always|first_conditions|never):return None
+             if cs&never:continue
+             if z.time()<dt.time(9,30):return None
+             if z.time()>=dt.time(16,0):continue
+             ok.append((t['t'],D(t['p'])))
+            ok.sort()
+            if not ok:return None
+            vals={q for t,q in ok if t==ok[0][0]}
+            return next(iter(vals)) if len(vals)==1 else None
+           for s in affected:
+            if s not in op or first_trade(s,start)!=op[s][0] or first_trade(s,end)!=op[s][1]:
+             print(json.dumps({'status':'RAW_TRADE_REVERIFY_FAILED','counts':dict(cnt),'no_holdout':True}));return
+            # The independently confirmed forward split doubles the actual quantity, not the original quoted entry price.
+            op[s]=(op[s][0],op[s][1]*split[s])
+           cnt['forward_split_independent_trade_reconciled']=len(affected)
+           cnt['locked_outcome_pairs']=len(op)
+           if len(op)!=21:print(json.dumps({'status':'LOCKED_EXIT_INPUT_FAIL','counts':dict(cnt),'no_holdout':True}));return
+           cash=D(2370);slot=cash/10
+           def cohort(ss):
+            r=[roundtrip(slot,*op[s]) for s in ss];rr=[independent(slot,*op[s]) for s in ss];assert all(abs(x-y)<D('.00000001') for x,y in zip(r,rr))
+            return float((sum(r)/cash-1)*100),sum(x>slot for x in r)
+           lo,lwins=cohort(low);hi,hwins=cohort(high);sp=roundtrip(cash,*op['SPY']);assert abs(sp-independent(cash,*op['SPY']))<D('.00000001')
+           spy=float((sp/cash-1)*100)
+           print(json.dumps({'status':'BOUNDED_LOWVOL_TRAINING_PRICE_ONLY_VERIFIED_REPLAY','counts':dict(cnt),'low_vol_net_pct':lo,'high_vol_net_pct':hi,'low_winners':lwins,'high_winners':hwins,'spy_net_pct':spy,'cash_pct':0,'gate_pass':lo>0 and lo>spy,'historical_corrections_not_certified':True,'price_only_USD':True,'dividends_not_included':True,'indicative_liquidity_not_actual_turnover':True,'no_holdout':True,'no_individual_market_data':True},sort_keys=True))
+          try:run()
+          except Exception as e:
+           print('PROBE_FAILED_'+(str(e) if type(e)==RuntimeError and re.fullmatch(r'[A-Za-z0-9_]+',str(e)) else type(e).__name__));raise SystemExit(1)
+          PY
