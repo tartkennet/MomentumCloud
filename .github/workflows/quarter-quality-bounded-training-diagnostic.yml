@@ -1,0 +1,216 @@
+name: Quarterly quality fixed bounded training diagnostic
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/quarter-quality-bounded-training-diagnostic.yml
+permissions: {}
+jobs:
+  read-only-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Generate one-time public receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -noenc -subj "/CN=MomentumCloud transfer ${GITHUB_RUN_ID}" -days 1 -keyout "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/receive.crt" >/dev/null 2>&1
+          base64 -w0 "$RUNNER_TEMP/receive.crt" > "$RUNNER_TEMP/receiver-public.b64"
+          printf '%s\n' "PUBLIC_RECEIVER=$(cat "$RUNNER_TEMP/receiver-public.b64")"
+      - name: Publish only the public receiver certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: roic-transfer-cert
+          path: ${{ runner.temp }}/receiver-public.b64
+          retention-days: 1
+      - name: Receive signed encrypted dated historical roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQTRFa1k5VUZNc2YrSXdqVXZkSXZCSVRDSS9IVXQrMHd5UndRTDQyek84a3M9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
+          found=0
+          for i in $(seq 1 90); do
+            if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
+            sleep 15
+          done
+          if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          doc=json.loads((p/'envelope.json').read_text())
+          if doc['run_id']!=os.environ['GITHUB_RUN_ID']: raise ValueError('wrong run')
+          for k,n in [('ciphertext','sealed.der'),('signature','sealed.sig')]:
+              (p/n).write_bytes(base64.b64decode(doc[k],validate=True))
+          PY
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/sender.pub" -rawin -in "$RUNNER_TEMP/sealed.der" -sigfile "$RUNNER_TEMP/sealed.sig" >/dev/null
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed.der" -recip "$RUNNER_TEMP/receive.crt" -inkey "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/official-index.jsonl.gz"
+          rm -f "$RUNNER_TEMP"/receive.key
+          echo SEALED_INDEX_VERIFIED
+      - name: Original subset market gate read-only
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,gzip,math,re,time,datetime as dt,collections,urllib.request,urllib.parse,urllib.error,decimal
+          from zoneinfo import ZoneInfo
+          D=decimal.Decimal;tz=ZoneInfo('America/New_York')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          def get(route,p):
+           url={'bars':'https://data.alpaca.markets/v2/stocks/bars','actions':'https://data.alpaca.markets/v1/corporate-actions'}[route]
+           headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+           for i in range(3):
+            try:
+             with opener.open(urllib.request.Request(url+'?'+urllib.parse.urlencode(p),headers=headers),timeout=45) as f:return json.load(f,parse_float=D)
+            except urllib.error.HTTPError as ex:
+             if ex.code not in (429,500,502,503,504) or i==2:raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+             time.sleep(65 if ex.code==429 else 2**(i+1))
+            except (urllib.error.URLError,TimeoutError):
+             if i==2:raise RuntimeError(route+'_NETWORK') from None
+             time.sleep(2**(i+1))
+          def pages(route,p,field):
+           out=collections.defaultdict(list);seen=set()
+           for _ in range(30):
+            d=get(route,p);v=d.get(field)
+            if not isinstance(v,dict):raise RuntimeError(route+'_SCHEMA')
+            for k,r in v.items():
+             if not isinstance(r,list):raise RuntimeError(route+'_ROWS')
+             out[k].extend(r)
+            token=d.get('next_page_token')
+            if not token:return out
+            if token in seen:raise RuntimeError(route+'_PAGINATION')
+            seen.add(token);p={**p,'page_token':token}
+           raise RuntimeError(route+'_PAGE_LIMIT')
+          def stamp(d,t):return dt.datetime.combine(dt.date.fromisoformat(d),t,tzinfo=tz).isoformat()
+          def timed(s):return dt.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(tz)
+          def positive(v):return isinstance(v,(int,D)) and D(v).is_finite() and v>0
+          def run():
+           with gzip.open(os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz'),'rt') as f:doc=json.load(f)
+           assert doc['schema']=='quarter_quality_20220331_source_subset_v1' and doc['no_holdout'] is True
+           rows=doc['rows'];by={r['ticker']:r for r in rows};assert len(by)==len(rows)==66
+           assert all(re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',s) and r['shares']>0 and r['shares_asof']<=r['filed']<='2022-03-31' for s,r in by.items())
+           expected={'2022-03-%02d'%i for i in range(4,32) if dt.date(2022,3,i).weekday()<5};assert len(expected)==20
+           start,end=min(expected),max(expected);syms=','.join(sorted(by));common={'symbols':syms,'feed':'sip','asof':end,'limit':10000,'sort':'asc'}
+           def bars(start,end,tf,adj,symbols=syms,asof='2022-03-31'):
+            return pages('bars',{**common,'symbols':symbols,'asof':asof,'timeframe':tf,'adjustment':adj,'start':stamp(start,dt.time.min),'end':stamp(end,dt.time(23,59,59))},'bars')
+           raw=bars(start,end,'1Day','raw')
+           anchors=['2021-02-26','2021-08-31','2021-11-30','2022-02-28']
+           adj=[bars(d,d,'1Day','split') for d in anchors]
+           actiontypes='reverse_split,forward_split,unit_split,stock_dividend,spin_off,cash_merger,stock_merger,stock_and_cash_merger,name_change,rights_distribution,redemption,worthless_removal,partial_call,reorganization'
+           actions=pages('actions',{'symbols':syms,'start':min(r['shares_asof'] for r in rows),'end':end,'types':actiontypes,'data_quality':'all','limit':1000},'corporate_actions')
+           def action_names(a,names):
+            return {v for k,v in a.items() if isinstance(v,str) and k.endswith('symbol')}&set(names)
+           notices=collections.defaultdict(list); unidentified=0
+           for kind,records in actions.items():
+            for a in records:
+             names=action_names(a,by)
+             if not names:unidentified+=1
+             for s in names:notices[s].append(a.get('ex_date') or a.get('effective_date'))
+           cnt=collections.Counter();candidate={}
+           for s,r in by.items():
+            series={}
+            for b in raw.get(s,[]):
+             d=timed(b['t']).date().isoformat()
+             if d in series or not all(positive(b.get(k)) for k in ('o','h','l','c','v')):series={};break
+             series[d]=b
+            if set(series)!=expected:cnt['raw_unresolved']+=1;continue
+            cnt['raw_complete']+=1
+            if D(series[end]['c'])<5:cnt['price_fail']+=1;continue
+            if D(series[end]['c'])*D(r['shares'])<D(1000000000):cnt['cap_fail']+=1;continue
+            if not all(len(m.get(s,[]))==1 and timed(m[s][0]['t']).date().isoformat()==d and positive(m[s][0].get('c')) for d,m in zip(anchors,adj)):cnt['anchor_unresolved']+=1;continue
+            if unidentified or any(not v or r['shares_asof']<=v<=end for v in notices[s]):cnt['cover_action_quarantine']+=1;continue
+            a,b,c,z=[D(m[s][0]['c']) for m in adj]
+            candidate[s]=(z/c-1,z/b-1,z/a-1)
+           cnt['pre_turnover_candidates']=len(candidate)
+           # Read reported SIP trades in chronological order across exact fixed session window.
+           # Only narrow clean positive executions contribute; this is a conservative reported lower bound, not a reconstruction of historical corrections.
+           import concurrent.futures, threading
+           lock=threading.Lock();last=[0.0]
+           def gate(s):
+            headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+            p={'symbols':s,'feed':'sip','asof':end,'limit':10000,'sort':'asc','start':stamp(start,dt.time(9,30)),'end':stamp(end,dt.time(16,0))}
+            seen=set();tokens=set();total=D(0);count=0;good=0;allowed=set(' @EFKOX56');visited=set()
+            for page in range(100):
+             for i in range(3):
+              try:
+               with lock:
+                time.sleep(max(0.0,.38-(time.monotonic()-last[0])));last[0]=time.monotonic()
+               url='https://data.alpaca.markets/v2/stocks/trades?'+urllib.parse.urlencode(p)
+               with opener.open(urllib.request.Request(url,headers=headers),timeout=45) as f:d=json.load(f,parse_float=D)
+               break
+              except (urllib.error.HTTPError,urllib.error.URLError,TimeoutError) as e:
+               if i==2:return ('network_unresolved',count,good,len(visited))
+               time.sleep(65 if getattr(e,'code',None)==429 else 2**(i+1))
+             if not isinstance(d.get('trades'),dict) or set(d['trades'])-{s}:return ('schema_unresolved',count,good,len(visited))
+             for t in d['trades'].get(s,[]):
+              count+=1;z=timed(t['t']);day=z.date().isoformat()
+              if day not in expected or not dt.time(9,30)<=z.time()<dt.time(16,0):continue
+              visited.add(day)
+              k=(t['t'],t.get('z'),t.get('x'),t.get('i'))
+              if k in seen:return ('duplicate_unresolved',count,good,len(visited))
+              seen.add(k);cs=t.get('c')
+              if not isinstance(cs,list) or not cs or set(cs)-allowed or any(k in t for k in ('correction','r','correction_type')):continue
+              if not positive(t.get('p')) or not positive(t.get('s')) or not isinstance(t['s'],int):continue
+              good+=1;total+=D(t['p'])*D(t['s'])
+              if total>=D(100000000):return ('reported_lower_bound_pass',count,good,len(visited))
+             token=d.get('next_page_token')
+             if not token:return ('below_bound_unresolved',count,good,len(visited))
+             if token in tokens:return ('pagination_unresolved',count,good,len(visited))
+             tokens.add(token);p={**p,'page_token':token}
+            return ('page_limit_unresolved',count,good,len(visited))
+           eligible={}
+           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            for s,out in zip(sorted(candidate),ex.map(gate,sorted(candidate))):
+             status,record_count,good,days=out;cnt[status]+=1;cnt['reported_trade_rows']+=record_count;cnt['narrow_eligible_trade_rows']+=good
+             if status=='reported_lower_bound_pass':eligible[s]=candidate[s]
+           # No outcome bar is retrieved until the bounded rank is fixed in memory.
+           if len(eligible)<2:
+            print(json.dumps({'status':'BOUNDED_TRAINING_INSUFFICIENT','counts':dict(cnt),'holdout_unopened':True}));return
+           scores=collections.defaultdict(D);n=len(eligible)
+           for j in range(3):
+            values=sorted(v[j] for v in eligible.values())
+            for s,v in eligible.items():
+             lo=values.index(v[j]);hi=n-1-values[::-1].index(v[j]);scores[s]+=D(lo+hi)/D(2*(n-1)*3)
+           picks=sorted(scores,key=lambda s:(-scores[s],s))[:20];cnt['locked_slots']=len(picks)
+           chosen=','.join(picks+['SPY']);initial=D(2370);slot=initial/20
+           entry,exit='2022-04-01','2022-07-01'
+           fwd=pages('actions',{'symbols':chosen,'start':entry,'end':exit,'types':actiontypes,'data_quality':'all','limit':1000},'corporate_actions')
+           altered=set();unknown=0
+           for kind,records in fwd.items():
+            for a in records:
+             names=action_names(a,picks+['SPY'])
+             if not names:unknown+=1
+             altered.update(names)
+           # Do not silently drop a locked name with a corporate action.
+           if altered or unknown:
+            print(json.dumps({'status':'BOUNDED_TRAINING_LOCKED_CORPORATE_ACTION_UNRESOLVED','counts':dict(cnt),'locked_action_count':len(altered),'unidentified_action_records':unknown,'holdout_unopened':True}));return
+           ent=bars(entry,entry,'1Day','raw',chosen,entry);ex=bars(exit,exit,'1Day','raw',chosen,exit)
+           def op(m,s,d):
+            r=m.get(s,[])
+            if len(r)!=1 or timed(r[0]['t']).date().isoformat()!=d or not positive(r[0].get('o')):return None
+            return D(r[0]['o'])
+           pairs={s:(op(ent,s,entry),op(ex,s,exit)) for s in picks+['SPY']}
+           missing=sum(not a or not b for a,b in pairs.values())
+           if missing:
+            print(json.dumps({'status':'BOUNDED_TRAINING_LOCKED_EXIT_OR_ENTRY_UNRESOLVED','counts':dict(cnt),'missing_pairs':missing,'holdout_unopened':True}));return
+           def roundtrip(cash,a,b):
+            slip=D('.0005');fx=D('.0025');rate=D('.0025')
+            available=cash/(1+fx);q=min((available-1)/(a*(1+slip)),available/(a*(1+slip)*(1+rate)))
+            assert q>0
+            gross=q*b*(1-slip);return (gross-max(D(1),gross*rate))*(1-fx)
+           net=sum(roundtrip(slot,*pairs[s]) for s in picks)+slot*(20-len(picks))
+           gross=sum(slot*pairs[s][1]/pairs[s][0] for s in picks)+slot*(20-len(picks))
+           base=roundtrip(initial,*pairs['SPY'])
+           # Cash dividends are intentionally not included: price-only diagnostic; hence not promotion or total-return proof.
+           print(json.dumps({'status':'BOUNDED_TRAINING_PRICE_ONLY_NOT_MODEL_VALIDATION','counts':dict(cnt),'net_pct':float((net/initial-1)*100),'gross_pct':float((gross/initial-1)*100),'SPY_net_price_only_pct':float((base/initial-1)*100),'cash_pct':0,'universe_incomplete':True,'dividends_not_included':True,'historical_corrections_not_certified':True,'price_basis':'daily consolidated provider open; not primary executable auction','holdout_unopened':True,'no_individual_market_data':True,'USD_only':True},sort_keys=True))
+          try:run()
+          except Exception as e:
+           print('PROBE_FAILED_'+(str(e) if type(e)==RuntimeError and re.fullmatch(r'[A-Za-z0-9_]+',str(e)) else type(e).__name__));raise SystemExit(1)
+          PY
