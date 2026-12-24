@@ -1,0 +1,176 @@
+name: Astra monthly reversal bounded 2017 Q2
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/astra-month-reversal-2017q2.yml
+permissions: {}
+jobs:
+  read-only-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Generate one-time public receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -noenc -subj "/CN=MomentumCloud transfer ${GITHUB_RUN_ID}" -days 1 -keyout "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/receive.crt" >/dev/null 2>&1
+          base64 -w0 "$RUNNER_TEMP/receive.crt" > "$RUNNER_TEMP/receiver-public.b64"
+          printf '%s\n' "PUBLIC_RECEIVER=$(cat "$RUNNER_TEMP/receiver-public.b64")"
+      - name: Publish only the public receiver certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: roic-transfer-cert
+          path: ${{ runner.temp }}/receiver-public.b64
+          retention-days: 1
+      - name: Receive signed encrypted dated historical roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQW42TkpYREpCL2xORy8rRE5QeWgxeTNkZHFlU25ReXdOOHdCTW12WVdaU1k9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
+          found=0
+          for i in $(seq 1 90); do
+            if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
+            sleep 15
+          done
+          if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          doc=json.loads((p/'envelope.json').read_text())
+          if doc['run_id']!=os.environ['GITHUB_RUN_ID']: raise ValueError('wrong run')
+          for k,n in [('ciphertext','sealed.der'),('signature','sealed.sig')]:
+              (p/n).write_bytes(base64.b64decode(doc[k],validate=True))
+          PY
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/sender.pub" -rawin -in "$RUNNER_TEMP/sealed.der" -sigfile "$RUNNER_TEMP/sealed.sig" >/dev/null
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed.der" -recip "$RUNNER_TEMP/receive.crt" -inkey "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/official-index.jsonl.gz"
+          rm -f "$RUNNER_TEMP"/receive.key
+          echo SEALED_INDEX_VERIFIED
+      - name: Frozen ordinary stock reversal training only
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,gzip,math,re,time,datetime as dt,collections,urllib.request,urllib.parse,urllib.error,decimal
+          from zoneinfo import ZoneInfo
+          D=decimal.Decimal;tz=ZoneInfo('America/New_York')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          def get(route,p):
+           url={'bars':'https://data.alpaca.markets/v2/stocks/bars','actions':'https://data.alpaca.markets/v1/corporate-actions'}[route]
+           headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+           for i in range(3):
+            try:
+             with opener.open(urllib.request.Request(url+'?'+urllib.parse.urlencode(p),headers=headers),timeout=45) as f:return json.load(f,parse_float=D)
+            except urllib.error.HTTPError as ex:
+             if ex.code not in (429,500,502,503,504) or i==2:raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+             time.sleep(65 if ex.code==429 else 2**(i+1))
+            except (urllib.error.URLError,TimeoutError):
+             if i==2:raise RuntimeError(route+'_NETWORK') from None
+             time.sleep(2**(i+1))
+          def pages(route,p,field):
+           out=collections.defaultdict(list);seen=set()
+           for _ in range(30):
+            d=get(route,p);v=d.get(field)
+            if not isinstance(v,dict):raise RuntimeError(route+'_SCHEMA')
+            for k,r in v.items():
+             if not isinstance(r,list):raise RuntimeError(route+'_ROWS')
+             out[k].extend(r)
+            token=d.get('next_page_token')
+            if not token:return out
+            if token in seen:raise RuntimeError(route+'_PAGINATION')
+            seen.add(token);p={**p,'page_token':token}
+           raise RuntimeError(route+'_PAGE_LIMIT')
+          def stamp(d,t):return dt.datetime.combine(dt.date.fromisoformat(d),t,tzinfo=tz).isoformat()
+          def stamp(d,t):return dt.datetime.combine(dt.date.fromisoformat(d),t,tzinfo=tz).isoformat()
+          def timed(s):return dt.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(tz)
+          def positive(v):return isinstance(v,(int,D)) and D(v).is_finite() and v>0
+          def dates(start,end):
+           a=dt.date.fromisoformat(start);b=dt.date.fromisoformat(end)
+           return [(a+dt.timedelta(days=i)).isoformat() for i in range((b-a).days+1) if (a+dt.timedelta(days=i)).weekday()<5 and (a+dt.timedelta(days=i)).isoformat() not in ('2017-11-23','2017-12-25')]
+          def roundtrip(cash,a,b):
+           slip=D('.0005');fx=D('.0025');rate=D('.0025');budget=cash/(1+fx);q=min((budget-1)/(a*(1+slip)),budget/(a*(1+slip)*(1+rate)))
+           gross=q*b*(1-slip);return (gross-max(D(1),gross*rate))*(1-fx)
+          def independent(cash,a,b):
+           p=a*D('1.0005');budget=cash/D('1.0025');fee=max(D(1),budget*D('.0025')/D('1.0025'));quantity=(budget-fee)/p;proceeds=quantity*b*D('.9995')
+           return (proceeds-max(D(1),proceeds*D('.0025')))*D('.9975')
+          def run():
+           import hashlib
+           p=os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz')
+           with gzip.open(p,'rb') as f:raw=f.read()
+           doc=json.loads(raw);assert doc['schema']=='astra_reversal_2017q2_v1' and doc['no_holdout'] is True
+           assert hashlib.sha256(raw).hexdigest()=='878bc4535ef452ec00fa144ea35c191b013d7dafdb3605c317c5ee1f7e273dc9'
+           rows=doc['rows'];assert len(rows)==len({r['ticker'] for r in rows})==len({r['cik'] for r in rows})==120
+           assert sorted(r['i'] for r in rows)==list(range(120))
+           assert all(r['primary_exchange'] in ('XNYS','XNAS') and re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',r['ticker']) for r in rows)
+           def bars(batch,d1,d2,adj,asof):
+            return pages('bars',{'symbols':','.join(batch),'feed':'sip','asof':asof,'limit':10000,'sort':'asc','timeframe':'1Day','adjustment':adj,'start':stamp(d1,dt.time.min),'end':stamp(d2,dt.time(23,59,59))},'bars')
+           def typed(series,exp):
+            q={}
+            for b in series:
+             day=timed(b['t']).date().isoformat()
+             if day in q or day not in exp or not all(positive(b.get(k)) for k in ('o','h','l','c','v')):return None
+             q[day]=b
+            return q if set(q)==set(exp) else None
+           base_actions='stock_dividend,spin_off,cash_merger,stock_merger,stock_and_cash_merger,name_change,rights_distribution,redemption,worthless_removal,partial_call,reorganization'
+           def actions(batch,start,end,types):
+            a=pages('actions',{'symbols':','.join(batch),'start':start,'end':end,'types':types,'data_quality':'all','limit':1000},'corporate_actions')
+            s=set(batch);affected=set()
+            for kind,rs in a.items():
+             for v in rs:
+              names={q for k,q in v.items() if isinstance(q,str) and k.endswith('symbol')}&s
+              if not names:raise RuntimeError('ACTION_IDENTITY_UNRESOLVED')
+              affected|=names
+            return affected
+           formations=['2017-03-31','2017-04-28','2017-05-31']
+           entries=['2017-04-03','2017-05-01','2017-06-01'];exits=['2017-05-01','2017-06-01','2017-07-03']
+           dates0=[(dt.date(2017,2,1)+dt.timedelta(days=i)).isoformat() for i in range(150) if (dt.date(2017,2,1)+dt.timedelta(days=i)).weekday()<5 and (dt.date(2017,2,1)+dt.timedelta(days=i)).isoformat() not in ('2017-02-20','2017-04-14','2017-05-29')]
+           selected=[];counts=[]
+           for k,end in enumerate(formations):
+            warm=[d for d in dates0 if d<=end][-21:];assert len(warm)==21 and warm[-1]==end
+            syms=[r['ticker'] for r in rows if r['verified'][k]];cnt=collections.Counter(identity=len(syms))
+            scores={}
+            for j in range(0,len(syms),40):
+             batch=syms[j:j+40];r=bars(batch,warm[0],end,'raw',end);a=bars(batch,warm[0],end,'split',end);bad=actions(batch,warm[0],end,base_actions)
+             for s in batch:
+              x=typed(r.get(s,[]),warm);y=typed(a.get(s,[]),warm)
+              if x is None or y is None:cnt['incomplete']+=1;continue
+              cnt['complete']+=1
+              if D(x[end]['c'])<10 or sum(D(x[d]['c'])*D(x[d]['v']) for d in warm[-20:])/20<D(20000000):cnt['price_proxy_fail']+=1;continue
+              if s in bad:cnt['action_quarantine']+=1;continue
+              scores[s]=D(y[end]['c'])/D(y[warm[0]]['c'])-1
+            cnt['eligible']=len(scores);counts.append(dict(cnt))
+            if len(scores)<10:print(json.dumps({'status':'SCREEN_COVERAGE_FAIL','counts':counts,'no_holdout':True}));return
+            ranked=sorted(scores,key=lambda s:(scores[s],s))[:10]
+            independent_rank={s:sum((scores[t],t)<(scores[s],s) for t in scores) for s in scores}
+            assert ranked==sorted(independent_rank,key=independent_rank.get)[:10]
+            selected.append(ranked)
+           # independent rank lock before outcome opening requests
+           for k,stocks in enumerate(selected):
+            bad=actions(stocks+['SPY'],entries[k],exits[k],'reverse_split,forward_split,unit_split,'+base_actions)
+            if bad:print(json.dumps({'status':'LOCKED_ACTION_QUARANTINE','affected':len(bad),'period_index':k,'counts':counts,'locked':30,'no_holdout':True}));return
+           cash=D(2370);results=[];wins=0
+           for k,stocks in enumerate(selected):
+            a=bars(stocks,entries[k],entries[k],'raw',formations[k]);b=bars(stocks,exits[k],exits[k],'raw',formations[k]);slot=cash/10;res=[]
+            for s in stocks:
+             x=typed(a.get(s,[]),[entries[k]]);y=typed(b.get(s,[]),[exits[k]])
+             if x is None or y is None:print(json.dumps({'status':'LOCKED_EXIT_INPUT_FAIL','period_index':k,'counts':counts,'no_holdout':True}));return
+             op=(D(x[entries[k]]['o']),D(y[exits[k]]['o']));r=roundtrip(slot,*op);rr=independent(slot,*op);assert abs(r-rr)<D('.00000001');res.append(r)
+            endcash=sum(res);wins+=sum(r>slot for r in res);results.append(float((endcash/cash-1)*100));cash=endcash
+           a=bars(['SPY'],entries[0],entries[0],'raw',formations[0]);b=bars(['SPY'],exits[-1],exits[-1],'raw',formations[-1])
+           x=typed(a.get('SPY',[]),[entries[0]]);y=typed(b.get('SPY',[]),[exits[-1]])
+           if x is None or y is None:raise RuntimeError('BENCHMARK_MISSING')
+           op=(D(x[entries[0]]['o']),D(y[exits[-1]]['o']));sp=roundtrip(D(2370),*op);assert abs(sp-independent(D(2370),*op))<D('.00000001')
+           ret=float((cash/D(2370)-1)*100);spy=float((sp/D(2370)-1)*100)
+           print(json.dumps({'status':'MONTHLY_REVERSAL_TRAINING_PRICE_ONLY','counts':counts,'locked':30,'fills':30,'net_pct':ret,'spy_net_pct':spy,'period_pct':results,'winners':wins,'cash_pct':0,'gate_pass':ret>0 and ret>spy,'no_holdout':True}))
+          try:run()
+          except Exception as e:
+           print('PROBE_FAILED_'+(str(e) if type(e)==RuntimeError and re.fullmatch(r'[A-Za-z0-9_]+',str(e)) else type(e).__name__));raise SystemExit(1)
+          PY
