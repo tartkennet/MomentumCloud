@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQVdIUTVlUGZRNzgzZktmVlJOS3N5NWVtTEZmQ1UrYktGY0VPNmhDVndha0E9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQW5kbGhUTFBuQ04zUDI4K1grYTZtWkptaC9Sc2VuTFN5eE0xeVBUY0k5ZEk9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
           url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
           found=0
           for i in $(seq 1 90); do
@@ -98,7 +98,7 @@ jobs:
            assert doc['schema']=='quarter_quality_20220930_wave20_private_gate_v1' and doc['no_holdout'] is True
            rows=doc['rows'];by={r['ticker']:r for r in rows};assert len(by)==len(rows)==8 and sum('shares' in r for r in rows)==8
            assert all(re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',s) and r['venue'] in ('XNYS','XNAS') and ('shares' not in r or r['shares']>0 and r['shares_asof']<=r['filed']<='2022-09-30') for s,r in by.items())
-           assert sorted(r['i'] for r in rows)==list(range(12))
+           assert sorted(r['i'] for r in rows)==list(range(8))
            expected={'2022-09-%02d'%i for i in range(2,31) if dt.date(2022,9,i).weekday()<5 and i!=5};assert len(expected)==20
            start,end=min(expected),max(expected);anchors=['2021-08-31','2022-02-28','2022-05-31','2022-08-31']
            syms=sorted(by);cnt=collections.Counter();records={r['ticker']:{'i':r['i'],'raw':'unresolved','price':'unresolved','proxy':'unresolved','anchors':'unresolved','cap':'not_checked','actions':'not_checked','turnover':'not_checked'} for r in rows}
