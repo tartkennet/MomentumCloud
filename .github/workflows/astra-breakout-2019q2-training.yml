@@ -1,0 +1,174 @@
+name: Frozen 2019 intraday breakout training diagnostic
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/astra-breakout-2019q2-training.yml
+permissions: {}
+jobs:
+  read-only-backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Test frozen long only signal with independent replay
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json,os,urllib.request,urllib.parse,urllib.error,datetime as dt,collections,time,decimal,math
+          from zoneinfo import ZoneInfo
+          D=decimal.Decimal; tz=ZoneInfo('America/New_York')
+          symbols=['AAPL','IBM','JNJ','KO','MSFT','WMT']
+          all_symbols=symbols+['SPY']; start='2019-04-01'; end='2019-06-28'
+          # NYSE published 2019 holiday calendar, all Q2 sessions full.
+          d1,d2=dt.date.fromisoformat(start),dt.date.fromisoformat(end)
+          days=[(d1+dt.timedelta(days=i)).isoformat() for i in range((d2-d1).days+1) if (d1+dt.timedelta(days=i)).weekday()<5 and (d1+dt.timedelta(days=i)).isoformat() not in ('2019-04-19','2019-05-27')]
+          assert len(days)==63
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*a,**k): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+          def get(route,params):
+           base={'bars':'https://data.alpaca.markets/v2/stocks/bars','actions':'https://data.alpaca.markets/v1/corporate-actions'}[route]
+           for i in range(3):
+            try:
+             with opener.open(urllib.request.Request(base+'?'+urllib.parse.urlencode(params),headers=headers),timeout=45) as f:return json.load(f,parse_float=D)
+            except urllib.error.HTTPError as ex:
+             if ex.code not in (429,500,502,503,504) or i==2:raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+             time.sleep(65 if ex.code==429 else 2**(i+1))
+            except (urllib.error.URLError,TimeoutError):
+             if i==2:raise RuntimeError(route+'_NETWORK') from None
+             time.sleep(2**(i+1))
+          def pages(route,p,field):
+           out=collections.defaultdict(list);seen=set()
+           for _ in range(80):
+            j=get(route,p);v=j.get(field)
+            if not isinstance(v,dict):raise RuntimeError(route+'_SCHEMA')
+            for k,rs in v.items():
+             if not isinstance(rs,list):raise RuntimeError(route+'_ROWS')
+             out[k].extend(rs)
+            token=j.get('next_page_token')
+            if not token:return out
+            if token in seen:raise RuntimeError(route+'_PAGINATION')
+            seen.add(token);p={**p,'page_token':token}
+           raise RuntimeError(route+'_PAGE_LIMIT')
+          def stamp(d,t):return dt.datetime.combine(dt.date.fromisoformat(d),t,tzinfo=tz).isoformat()
+          def timed(s):return dt.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(tz)
+          def positive(v):return isinstance(v,(int,D)) and not isinstance(v,bool) and D(v).is_finite() and v>0
+          def entry(cash,raw):
+           px=D(raw)*D('1.0005')
+           # commission max($1, 0.25%); FX applied to net amount each way.
+           available=cash/D('1.0025')
+           q=int(min((available-D(1))/px,available/(px*D('1.0025'))))
+           if q<=0:return None
+           cost=(D(q)*px+max(D(1),D(q)*px*D('.0025')))*D('1.0025')
+           assert cost<=cash and q>0
+           return q,px,cost
+          def exitval(q,raw):
+           gross=D(q)*D(raw)*D('.9995')
+           return (gross-max(D(1),gross*D('.0025')))*D('.9975')
+          def signal(b,i):
+           last=b[i-24:i]; assert len(last)==24
+           return D(b[i]['c'])>max(D(x['h']) for x in last) and D(b[i]['v'])*24>2*sum(D(x['v']) for x in last)
+          def simulate(book,days):
+           cash=D(2370); nav=[cash]; ledger=[]
+           for day in days:
+            b={s:book[s][day] for s in symbols}; pos=None; seen=set(); pending=None
+            for i in range(78):
+             # Stop signal at close -> next open; unconditional final bar-open exit.
+             if pos and (pending=='sell' or i==77):
+              s,ent_i,q,px,cost,pre=pos
+              out=exitval(q,b[s][i]['o']);cash+=out
+              ledger.append((day,s,ent_i,i,q,str(px),str(cost),str(out),str(pre),str(cash)))
+              pos=None;pending=None
+             elif isinstance(pending,tuple) and i<77:
+              s,signal_i=pending; assert signal_i==i-1
+              filled=entry(cash,b[s][i]['o'])
+              if filled:
+               q,px,cost=filled;pre=cash;cash-=cost;pos=(s,i,q,px,cost,pre);seen.add(s)
+              pending=None
+             if i>=77: assert pos is None and pending is None;break
+             if pos:
+              s,_,_,px,_,_=pos
+              if D(b[s][i]['c'])<=px*D('.99'):pending='sell'
+             elif i>=24 and i<=75:
+              available=[s for s in symbols if s not in seen and signal(b[s],i)]
+              if available:pending=(available[0],i)
+             # Mark conservative liquidation value on every bar close.
+             if pos:
+              s,_,q,_,_,_=pos;nav.append(cash+exitval(q,b[s][i]['c']))
+             else:nav.append(cash)
+            nav.append(cash)
+           return cash,ledger,nav
+          def skeptical_replay(book,days):
+           # Independent trade scanner, recompute candidate from raw prior 24 data, not using signal/entry/exitval or first ledger.
+           balance=D(2370);deals=[]
+           for day in days:
+            used=set();i=24
+            while i<=75:
+             candidates=[]
+             for s in symbols:
+              ss=book[s][day]
+              if s in used:continue
+              values=ss[i-24:i]; peak=max(x['h'] for x in values)
+              vols=sum(x['v'] for x in values)
+              if ss[i]['c']>peak and 12*ss[i]['v']>vols:candidates.append(s)
+             if not candidates:i+=1;continue
+             s=min(candidates);ss=book[s][day];j=i+1;price=D(ss[j]['o'])*D('1.0005')
+             # Separately compute greatest affordable integer by search, rather than first implementation's closed form.
+             def debit(n):return (n*price+max(D(1),n*price*D('.0025')))*D('1.0025')
+             q=int(balance/price)
+             while q>0 and debit(q)>balance:q-=1
+             if q<=0:i+=1;continue
+             pre=balance;cost=debit(q);balance-=cost;used.add(s)
+             k=next((k+1 for k in range(j,77) if D(ss[k]['c'])<=price*D('.99')),77)
+             proceeds=D(q)*D(ss[k]['o'])*D('.9995')
+             net=(proceeds-max(D(1),proceeds*D('.0025')))*D('.9975')
+             balance+=net;deals.append((day,s,j,k,q,str(price),str(cost),str(net),str(pre),str(balance)))
+             i=k
+           return balance,deals
+          def dd(nav):
+           peak=nav[0];worst=D(0)
+           for n in nav:
+            peak=max(peak,n);worst=max(worst,1-n/peak)
+           return float(worst*100)
+          def run():
+           actiontypes='reverse_split,forward_split,unit_split,stock_dividend,spin_off,cash_merger,stock_merger,stock_and_cash_merger,name_change,rights_distribution,redemption,worthless_removal,partial_call,reorganization'
+           action=pages('actions',{'symbols':','.join(all_symbols),'start':start,'end':end,'types':actiontypes,'data_quality':'all','limit':1000},'corporate_actions')
+           if sum(len(x) for x in action.values()):print(json.dumps({'status':'CORPORATE_ACTION_REVIEW_REQUIRED','records':sum(len(x) for x in action.values()),'no_outcomes':True}));return
+           raw=pages('bars',{'symbols':','.join(all_symbols),'feed':'sip','asof':end,'limit':10000,'sort':'asc','timeframe':'5Min','adjustment':'raw','start':stamp(start,dt.time(9,30)),'end':stamp(end,dt.time(16,0))},'bars')
+           if set(raw)-set(all_symbols):raise RuntimeError('UNREQUESTED_SYMBOL')
+           book={s:collections.defaultdict(dict) for s in all_symbols};bad=0;outside=0
+           for s in all_symbols:
+            for b in raw.get(s,[]):
+             t=timed(b['t']);d=t.date().isoformat()
+             if d not in days or not dt.time(9,30)<=t.time()<dt.time(16,0):outside+=1;continue
+             minute=t.hour*60+t.minute-570
+             if minute%5 or t.second or t.microsecond or minute//5 in book[s][d] or not all(positive(b.get(k)) for k in ('o','h','l','c','v')):bad+=1;continue
+             if not D(b['l'])<=min(D(b['o']),D(b['c']))<=max(D(b['o']),D(b['c']))<=D(b['h']):bad+=1;continue
+             book[s][d][minute//5]=b
+           incomplete=sum(set(book[s].get(d,{}))!=set(range(78)) for s in all_symbols for d in days)
+           print(json.dumps({'status':'COVERAGE','expected_sessions':len(days),'expected_symbol_days':len(days)*7,'raw_regular_bars':sum(len(v) for x in book.values() for v in x.values()),'incomplete_symbol_days':incomplete,'invalid_rows':bad,'outside_regular_rows':outside,'no_holdout':True}))
+           if incomplete or bad:return
+           book={s:{d:[book[s][d][i] for i in range(78)] for d in days} for s in all_symbols}
+           finish,ledger,nav=simulate(book,days);other,check=skeptical_replay(book,days)
+           # Decimal numeric equality independent from formatting; dates/symbols/indices quantities exact.
+           assert finish==other and len(ledger)==len(check)
+           for a,b in zip(ledger,check):
+            assert a[:5]==b[:5] and all(D(x)==D(y) for x,y in zip(a[5:],b[5:]))
+           wins=sum(D(x[7])>D(x[6]) for x in ledger);losses=sum(D(x[7])<D(x[6]) for x in ledger)
+           initial=D(2370)
+           def passive(s,cash):
+            a=entry(cash,book[s][days[0]][0]['o'])
+            if not a:return cash
+            q,px,cost=a;return cash-cost+exitval(q,book[s][days[-1]][77]['o'])
+           base=passive('SPY',initial);eq=sum(passive(s,initial/6) for s in symbols)
+           net=lambda x:float((x/initial-1)*100)
+           print(json.dumps({'status':'TRAINING_DIAGNOSTIC_INDEPENDENT_REPLAY_MATCH','net_pct':net(finish),'spy_price_only_net_pct':net(base),'same_stocks_passive_net_pct':net(eq),'cash_pct':0,'trades':len(ledger),'wins':wins,'losses':losses,'max_intraday_marked_drawdown_pct':dd(nav),'USD_only':True,'price_only_benchmarks':True,'not_full_market':True,'holdout_unopened':True,'no_individual_prices_or_signals':True},sort_keys=True))
+          try:run()
+          except Exception as e:
+           print('PROBE_FAILED_'+(str(e) if type(e)==RuntimeError and str(e).replace('_','').isalnum() else type(e).__name__));raise SystemExit(1)
+          PY
