@@ -1,0 +1,193 @@
+name: Current ROIC 113 private derived market gates
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/roic-us-current-private-113.yml
+permissions: {}
+jobs:
+  read-only-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Generate one-time public receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -noenc -subj "/CN=MomentumCloud transfer ${GITHUB_RUN_ID}" -days 1 -keyout "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/receive.crt" >/dev/null 2>&1
+          base64 -w0 "$RUNNER_TEMP/receive.crt" > "$RUNNER_TEMP/receiver-public.b64"
+          printf '%s\n' "PUBLIC_RECEIVER=$(cat "$RUNNER_TEMP/receiver-public.b64")"
+      - name: Publish only the public receiver certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: roic-transfer-cert
+          path: ${{ runner.temp }}/receiver-public.b64
+          retention-days: 1
+      - name: Receive signed encrypted dated historical roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQWRBczVjalhGeE1OaHU4U0dnTHEzMWZlT2ZzWnNYMGxqcHhOOXFKai9NdnM9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
+          found=0
+          for i in $(seq 1 90); do
+            if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
+            sleep 15
+          done
+          if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          doc=json.loads((p/'envelope.json').read_text())
+          if doc['run_id']!=os.environ['GITHUB_RUN_ID']: raise ValueError('wrong run')
+          for k,n in [('ciphertext','sealed.der'),('signature','sealed.sig')]:
+              (p/n).write_bytes(base64.b64decode(doc[k],validate=True))
+          PY
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/sender.pub" -rawin -in "$RUNNER_TEMP/sealed.der" -sigfile "$RUNNER_TEMP/sealed.sig" >/dev/null
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed.der" -recip "$RUNNER_TEMP/receive.crt" -inkey "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/official-index.jsonl.gz"
+          rm -f "$RUNNER_TEMP"/receive.key
+          echo SEALED_INDEX_VERIFIED
+      - name: Current market gates read only
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,gzip,math,re,time,datetime as dt,collections,urllib.request,urllib.parse,urllib.error,decimal
+          from zoneinfo import ZoneInfo
+          D=decimal.Decimal;tz=ZoneInfo('America/New_York')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          def get(route,p):
+           url={'bars':'https://data.alpaca.markets/v2/stocks/bars','actions':'https://data.alpaca.markets/v1/corporate-actions'}[route]
+           headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+           for i in range(3):
+            try:
+             with opener.open(urllib.request.Request(url+'?'+urllib.parse.urlencode(p),headers=headers),timeout=45) as f:return json.load(f,parse_float=D)
+            except urllib.error.HTTPError as ex:
+             if ex.code not in (429,500,502,503,504) or i==2:raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+             time.sleep(65 if ex.code==429 else 2**(i+1))
+            except (urllib.error.URLError,TimeoutError):
+             if i==2:raise RuntimeError(route+'_NETWORK') from None
+             time.sleep(2**(i+1))
+          def pages(route,p,field):
+           out=collections.defaultdict(list);seen=set()
+           for _ in range(30):
+            d=get(route,p);v=d.get(field)
+            if not isinstance(v,dict):raise RuntimeError(route+'_SCHEMA')
+            for k,r in v.items():
+             if not isinstance(r,list):raise RuntimeError(route+'_ROWS')
+             out[k].extend(r)
+            token=d.get('next_page_token')
+            if not token:return out
+            if token in seen:raise RuntimeError(route+'_PAGINATION')
+            seen.add(token);p={**p,'page_token':token}
+           raise RuntimeError(route+'_PAGE_LIMIT')
+          def stamp(d,t):return dt.datetime.combine(dt.date.fromisoformat(d),t,tzinfo=tz).isoformat()
+          def timed(s):return dt.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(tz)
+          def positive(v):return isinstance(v,(int,D)) and D(v).is_finite() and v>0
+          def run():
+           import hashlib
+           with gzip.open(os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz'),'rb') as f:raw_input=f.read()
+           doc=json.loads(raw_input)
+           assert doc['schema']=='roic_current_20261223_private_gates_v1' and doc['signal_or_selection'] is False
+           rows=doc['rows'];by={r['ticker']:r for r in rows};assert len(by)==len(rows)==113
+           assert all(re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',s) and r['venue'] in ('NYSE','NASDAQ') and r['shares']>0 and r['shares_asof']<=r['share_filed']<'2026-12-23' for s,r in by.items())
+           assert sorted(r['i'] for r in rows)==list(range(113))
+           expected=set('2026-11-25 2026-11-27 2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-07 2026-12-08 2026-12-09 2026-12-10 2026-12-11 2026-12-14 2026-12-15 2026-12-16 2026-12-17 2026-12-18 2026-12-21 2026-12-22 2026-12-23'.split());assert len(expected)==20
+           start,end=min(expected),max(expected)
+           assert dt.datetime.now(dt.timezone.utc)>=dt.datetime(2026,12,24,5,16,tzinfo=dt.timezone.utc)
+           syms=','.join(sorted(by));cnt=collections.Counter()
+           records={s:{'i':r['i'],'raw':'unresolved','price':'unresolved','proxy':'unresolved','cap':'unresolved','actions':'not_checked','turnover':'not_checked','share_exact':r['reported_share_decimals']=='INF'} for s,r in by.items()}
+           raw=pages('bars',{'symbols':syms,'feed':'sip','asof':end,'limit':10000,'sort':'asc','timeframe':'1Day','adjustment':'raw','start':stamp(start,dt.time.min),'end':stamp(end,dt.time(23,59,59))},'bars')
+           candidate={}
+           for s,r in by.items():
+            series={};o=records[s];bad=False
+            for b in raw.get(s,[]):
+             d=timed(b['t']).date().isoformat()
+             if d in series or d not in expected or not all(positive(b.get(k)) for k in ('o','h','l','c','v')):bad=True;break
+             series[d]=b
+            if bad or set(series)!=expected:o['raw']='invalid_or_incomplete';continue
+            o['raw']='pass';o['price']='pass' if D(series[end]['c'])>=5 else 'fail';o['proxy']='pass' if sum(D(b['c'])*D(b['v']) for b in series.values())>=D(100000000) else 'fail'
+            cap=D(series[end]['c'])*D(r['shares']);o['derived_cap_usd']=str(cap);o['cap']='pass' if cap>=D(1000000000) else 'fail'
+            if o['price']=='pass' and o['cap']=='pass':candidate[s]=True
+           actiontypes='reverse_split,forward_split,unit_split,stock_dividend,spin_off,cash_merger,stock_merger,stock_and_cash_merger,name_change,rights_distribution,redemption,worthless_removal,partial_call,reorganization'
+           if candidate:
+            actions=pages('actions',{'symbols':','.join(sorted(candidate)),'start':min(by[s]['shares_asof'] for s in candidate),'end':end,'types':actiontypes,'data_quality':'all','limit':1000},'corporate_actions')
+            notices=collections.defaultdict(list);unidentified=0
+            for kind,rs in actions.items():
+             for a in rs:
+              names={v for k,v in a.items() if isinstance(v,str) and k.endswith('symbol')}&set(candidate)
+              if not names:unidentified+=1
+              for s in names:notices[s].append(a.get('ex_date') or a.get('effective_date'))
+            for s in list(candidate):
+             if unidentified or any(not v or by[s]['shares_asof']<=v<=end for v in notices[s]):
+              records[s]['actions']='quarantine';del candidate[s]
+             else:records[s]['actions']='no_reported_action'
+           cnt['pre_turnover_candidates']=len(candidate)
+           import concurrent.futures, threading
+           lock=threading.Lock();last=[0.0]
+           def gate(s):
+            headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+            p={'symbols':s,'feed':'sip','asof':end,'limit':10000,'sort':'asc','start':stamp(start,dt.time(9,30)),'end':stamp(end,dt.time(16,0))}
+            seen=set();tokens=set();total=D(0);count=0;good=0;allowed=set(' @EFKOX56');visited=set()
+            for page in range(100):
+             for i in range(3):
+              try:
+               with lock:
+                time.sleep(max(0.0,.38-(time.monotonic()-last[0])));last[0]=time.monotonic()
+               url='https://data.alpaca.markets/v2/stocks/trades?'+urllib.parse.urlencode(p)
+               with opener.open(urllib.request.Request(url,headers=headers),timeout=45) as f:d=json.load(f,parse_float=D)
+               break
+              except (urllib.error.HTTPError,urllib.error.URLError,TimeoutError) as e:
+               if i==2:return ('network_unresolved',count,good,len(visited))
+               time.sleep(65 if getattr(e,'code',None)==429 else 2**(i+1))
+             if not isinstance(d.get('trades'),dict) or set(d['trades'])-{s}:return ('schema_unresolved',count,good,len(visited))
+             for t in d['trades'].get(s,[]):
+              count+=1;z=timed(t['t']);day=z.date().isoformat()
+              if day not in expected or not dt.time(9,30)<=z.time()<(dt.time(13,0) if day=='2026-11-27' else dt.time(16,0)):continue
+              visited.add(day)
+              k=(t['t'],t.get('z'),t.get('x'),t.get('i'))
+              if k in seen:return ('duplicate_unresolved',count,good,len(visited))
+              seen.add(k);cs=t.get('c')
+              if not isinstance(cs,list) or not cs or set(cs)-allowed or any(k in t for k in ('correction','r','correction_type')):continue
+              if not positive(t.get('p')) or not positive(t.get('s')) or not isinstance(t['s'],int):continue
+              good+=1;total+=D(t['p'])*D(t['s'])
+              if total>=D(100000000):return ('reported_lower_bound_pass',count,good,len(visited))
+             token=d.get('next_page_token')
+             if not token:return ('below_bound_unresolved',count,good,len(visited))
+             if token in tokens:return ('pagination_unresolved',count,good,len(visited))
+             tokens.add(token);p={**p,'page_token':token}
+            return ('page_limit_unresolved',count,good,len(visited))
+           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            for s,out in zip(sorted(candidate),ex.map(gate,sorted(candidate))):
+             status,record_count,good,days=out;records[s]['turnover']=status;cnt['reported_trade_rows']+=record_count;cnt['narrow_eligible_trade_rows']+=good
+           for s,o in records.items():
+            for k,v in o.items():
+             if k not in ('i','derived_cap_usd'):cnt[k+'_'+str(v)]+=1
+           out={'schema':'roic_current_20261223_private_gates_result_v1','run_id':os.environ['GITHUB_RUN_ID'],'input_sha256':hashlib.sha256(raw_input).hexdigest(),'counts':dict(cnt),'records':sorted(records.values(),key=lambda x:x['i']),'signal_or_selection':False,'historical_corrections_not_certified':True}
+           with open(os.path.join(os.environ['RUNNER_TEMP'],'derived-gates.json'),'w') as f:json.dump(out,f,separators=(',',':'))
+           print(json.dumps({'status':'CURRENT_PRIVATE_DERIVED_GATES_ONLY','counts':dict(cnt),'no_signal_or_selection':True,'no_individual_market_data':True},sort_keys=True))
+          try:run()
+          except Exception as e:
+           print('PROBE_FAILED_'+(str(e) if type(e)==RuntimeError and re.fullmatch(r'[A-Za-z0-9_]+',str(e)) else type(e).__name__));raise SystemExit(1)
+          PY
+      - name: Encrypt derived gate flags for owner private analysis
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURVekNDQWp1Z0F3SUJBZ0lVZE1ISUs0MjBRNVpBN0hueWR1eVdSRTZkRkdNd0RRWUpLb1pJaHZjTkFRRUwKQlFBd09URTNNRFVHQTFVRUF3d3VVazlKUXlCamRYSnlaVzUwSUc5M2JtVnlJSEJ5YVhaaGRHVWdaR1Z5YVhabApaQ0JuWVhSbElISmxkSFZ5YmpBZUZ3MHlOakV5TWpRd056UXpNVEphRncweU5qRXlNalV3TnpRek1USmFNRGt4Ck56QTFCZ05WQkFNTUxsSlBTVU1nWTNWeWNtVnVkQ0J2ZDI1bGNpQndjbWwyWVhSbElHUmxjbWwyWldRZ1oyRjAKWlNCeVpYUjFjbTR3Z2dFaU1BMEdDU3FHU0liM0RRRUJBUVVBQTRJQkR3QXdnZ0VLQW9JQkFRQytqQnIzeHZoZApmZ01rZkE4b3FZbitoSXB6MEhLTGZzK0N1Wlo0L0s2MGhxUzN4SVloS2lEdUY2ZHk0Z2N2NklnRnF2eDAyMnF4CnA5Rjg4Nk1oaFovL1dhRTZJL0VNTlY2eXorYnJWbStUMWFQTTNnQXN2RGNuU0ZNbnhiTkdFaXVLQXlhSW5Vd3QKTmRNWWxUN29kWUdOSEJOOS85eG1DeitXSklIK1Q2NUtBeXdKYzRDSXF2d3RYYzJtSXNXL3djWklYRTNhRjhzLwpGeXplcGI0aTh2dWhmODRuV3drdUxtWDhjMXpBNW0rVE5vV1VEZVBGZVR2ZzFJMlpmL1MzZWwxNVlqeXdxT2UrCnB6S0ZkY3VlQWtXU1hLejlTRDBxZU9MY01ZeTV1ekVyYnlnend1WndNYTVsRGZ0eWM1bTkxOGpBd25TaEZkMGEKS0orQVpNZHB5THhWQWdNQkFBR2pVekJSTUIwR0ExVWREZ1FXQkJSQXQ5SllZSi9JMkFGWlpDekZpUldhUGQrMAorakFmQmdOVkhTTUVHREFXZ0JSQXQ5SllZSi9JMkFGWlpDekZpUldhUGQrMCtqQVBCZ05WSFJNQkFmOEVCVEFECkFRSC9NQTBHQ1NxR1NJYjNEUUVCQ3dVQUE0SUJBUUNGdDBQeHZyWFdnT3hjZ1R3UTBnM0dPSGl4S1liL2t1MDIKOEtRUzluNW5kczF1NDdXNW9UVzYya2dVRWd5L20yejd4U25Ec3FUUU5aWXF6YTNpQjd4MDNFSmN3K2MwcTNkUwpUOGN2MmR2SWY0RDQ4dldxTlEvNitrV2g2ZkUzdmpWRE1OcVBPcjR4cHh4ZjVGb1NNMWFRWGlxYmNnSk13Y1dkClBBYnU4QzBOdzJyT3hVeDFzUlV1UTRSTTV5ZWdKS3BocWJKTmFtWElzaUJ4TjF3eWVyaWo3SGFES3NmYnJYOFgKbW9NUk9tNExkNlhJa2FvQzdoNlJ2anIxUzdVcW9pdHZOMC8ydGpNT0dkSGNlNkR0OG9pOUlKcGVnbVBFUFBvagpHM3JBR1FPOXUybmlVL2VBdk5tUTNsSytBUURJWGNTMzY4TDlzWUtIaWIvblJ3R1Z5aFp2Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K' | base64 -d > "$RUNNER_TEMP/return.crt"
+          openssl cms -encrypt -binary -aes-256-cbc -in "$RUNNER_TEMP/derived-gates.json" -outform DER -out "$RUNNER_TEMP/derived-gates.der" "$RUNNER_TEMP/return.crt"
+          rm -f "$RUNNER_TEMP/derived-gates.json" "$RUNNER_TEMP/official-index.jsonl.gz"
+      - name: Upload encrypted derived flags only
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-derived-gates
+          path: ${{ runner.temp }}/derived-gates.der
+          retention-days: 1
