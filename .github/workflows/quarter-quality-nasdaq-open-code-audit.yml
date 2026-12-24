@@ -1,0 +1,141 @@
+name: Quarterly momentum historical Nasdaq opening code reconciliation
+on:
+  push:
+    branches:
+      - research/roic-us-sip-coverage-20261218
+    paths:
+      - .github/workflows/quarter-quality-nasdaq-open-code-audit.yml
+permissions: {}
+jobs:
+  read-only-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Generate one-time public receiver certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -noenc -subj "/CN=MomentumCloud transfer ${GITHUB_RUN_ID}" -days 1 -keyout "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/receive.crt" >/dev/null 2>&1
+          base64 -w0 "$RUNNER_TEMP/receive.crt" > "$RUNNER_TEMP/receiver-public.b64"
+          printf '%s\n' "PUBLIC_RECEIVER=$(cat "$RUNNER_TEMP/receiver-public.b64")"
+      - name: Publish only the public receiver certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: roic-transfer-cert
+          path: ${{ runner.temp }}/receiver-public.b64
+          retention-days: 1
+      - name: Receive signed encrypted dated historical roster
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQTRFa1k5VUZNc2YrSXdqVXZkSXZCSVRDSS9IVXQrMHd5UndRTDQyek84a3M9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=' | base64 -d > "$RUNNER_TEMP/sender.pub"
+          url="https://raw.githubusercontent.com/tartkennet/MomentumCloud/refs/heads/research/roic-us-sip-coverage-20261218/research/roic-transport/${GITHUB_RUN_ID}.json"
+          found=0
+          for i in $(seq 1 90); do
+            if curl --silent --fail --max-time 10 --max-filesize 300000 "$url" -o "$RUNNER_TEMP/envelope.json"; then found=1; break; fi
+            sleep 15
+          done
+          if [ "$found" -ne 1 ]; then echo SEALED_INDEX_NOT_RECEIVED; exit 1; fi
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          doc=json.loads((p/'envelope.json').read_text())
+          if doc['run_id']!=os.environ['GITHUB_RUN_ID']: raise ValueError('wrong run')
+          for k,n in [('ciphertext','sealed.der'),('signature','sealed.sig')]:
+              (p/n).write_bytes(base64.b64decode(doc[k],validate=True))
+          PY
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/sender.pub" -rawin -in "$RUNNER_TEMP/sealed.der" -sigfile "$RUNNER_TEMP/sealed.sig" >/dev/null
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/sealed.der" -recip "$RUNNER_TEMP/receive.crt" -inkey "$RUNNER_TEMP/receive.key" -out "$RUNNER_TEMP/official-index.jsonl.gz"
+          rm -f "$RUNNER_TEMP"/receive.key
+          echo SEALED_INDEX_VERIFIED
+      - name: Read-only historical opening code diagnostic
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,gzip,re,time,datetime as dt,collections,urllib.request,urllib.parse,urllib.error,decimal
+          from zoneinfo import ZoneInfo
+          D=decimal.Decimal;tz=ZoneInfo('America/New_York')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          headers={'APCA-API-KEY-ID':os.environ['ALPACA_API_KEY'],'APCA-API-SECRET-KEY':os.environ['ALPACA_SECRET_KEY'],'Accept':'application/json'}
+          def fetch(route,p):
+           url='https://data.alpaca.markets/v2/stocks/'+route
+           for i in range(3):
+            try:
+             time.sleep(.35)
+             with opener.open(urllib.request.Request(url+'?'+urllib.parse.urlencode(p),headers=headers),timeout=45) as f:return json.load(f,parse_float=D)
+            except urllib.error.HTTPError as ex:
+             if ex.code not in (429,500,502,503,504) or i==2:raise RuntimeError(route+'_HTTP_'+str(ex.code)) from None
+             time.sleep(65 if ex.code==429 else 2**(i+1))
+            except (urllib.error.URLError,TimeoutError):
+             if i==2:raise RuntimeError(route+'_NETWORK') from None
+             time.sleep(2**(i+1))
+          def iterate(route,p,s):
+           seen=set()
+           for _ in range(150):
+            d=fetch(route,p);v=d.get(route)
+            if not isinstance(v,dict) or set(v)-{s}:raise RuntimeError(route+'_SCHEMA')
+            for r in v.get(s,[]):yield r
+            token=d.get('next_page_token')
+            if not token:return
+            if token in seen:raise RuntimeError(route+'_PAGINATION')
+            seen.add(token);p={**p,'page_token':token}
+           raise RuntimeError(route+'_PAGE_LIMIT')
+          def stamp(d,t):return dt.datetime.combine(d,t,tzinfo=tz).isoformat()
+          def utc(s):return dt.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(tz)
+          def positive(v):return isinstance(v,(int,D)) and D(v).is_finite() and v>0
+          def run():
+           with gzip.open(os.path.join(os.environ['RUNNER_TEMP'],'official-index.jsonl.gz'),'rt') as f:doc=json.load(f)
+           assert doc['schema']=='quarter_quality_20220331_source_subset_v1' and doc['no_holdout'] is True
+           rows=sorted(doc['rows'],key=lambda r:r['ticker']);assert len(rows)==11
+           # Fixed alphabetical first Nasdaq candidate of original eleven, regardless of observed outcomes; March training window only.
+           row=next(r for r in rows if r['primary_sip_code']=='Q');s=row['ticker'];primary=row['primary_sip_code'];assert primary=='Q';assert re.fullmatch(r'[A-Z0-9][A-Z0-9./-]{0,20}',s)
+           dates=[dt.date(2022,3,i) for i in range(4,32) if dt.date(2022,3,i).weekday()<5];assert len(dates)==20
+           props={'symbols':s,'feed':'sip','asof':'2022-03-31','limit':10000,'sort':'asc'}
+           counts=collections.Counter();condition_counts=collections.Counter();days_unique=collections.Counter();open_offsets=[]
+           # UTP specification: O opening trade, Q official opening reference (non-volume), 5 reopening.
+           for day in dates:
+            p={**props,'start':stamp(day,dt.time(9,25)),'end':stamp(day,dt.time(10))}
+            daily=list(iterate('bars',{**props,'start':stamp(day,dt.time(0)),'end':stamp(day+dt.timedelta(days=1),dt.time(0)),'timeframe':'1Day','adjustment':'raw'},s))
+            daily=[b for b in daily if utc(b['t']).date()==day]
+            if len(daily)!=1 or not positive(daily[0].get('o')):raise RuntimeError('DAILY_OPEN')
+            op=D(daily[0]['o']);seen=set();marks=collections.defaultdict(set)
+            for t in iterate('trades',p,s):
+             z=utc(t['t'])
+             if z.date()!=day or not dt.time(9,25)<=z.time()<=dt.time(10):raise RuntimeError('TRADE_RANGE')
+             if not isinstance(t.get('c'),list) or not isinstance(t.get('i'),int) or not isinstance(t.get('x'),str):raise RuntimeError('TRADE_SCHEMA')
+             cs=set(t['c']);atopen=dt.datetime.combine(day,dt.time(9,30),tzinfo=tz);offset=(z-atopen).total_seconds()
+             scope='primary' if t['x']==primary else 'nonprimary'
+             pvalid=positive(t.get('p'));svalid=positive(t.get('s')) and isinstance(t.get('s'),int)
+             key=(t['t'],t.get('z'),t['x'],t['i'])
+             if key in seen:counts['duplicates']+=1;continue
+             seen.add(key)
+             if not pvalid or not svalid:counts['nontrade_or_invalid_rows']+=1
+             else:counts['valid_trade_rows']+=1
+             if any(k in t for k in ('correction','r','correction_type')): counts['correction_field_rows']+=1
+             for code in sorted(cs&{'O','Q','5'}):
+              k=scope+'_'+code;condition_counts[k+'_records']+=1
+              if not svalid:condition_counts[k+'_nonpositive_or_invalid_size']+=1
+              if not pvalid:condition_counts[k+'_invalid_price']+=1;continue
+              if offset<0:condition_counts[k+'_before_0930']+=1
+              if D(t['p'])==op:condition_counts[k+'_daily_open_match']+=1
+              marks[k].add(D(t['p']))
+              if svalid:marks[k+'_positive_size'].add(D(t['p']))
+              if scope=='primary' and code=='O' and svalid:open_offsets.append(offset)
+            for k,values in marks.items():
+             days_unique[k+'_present_days']+=1
+             if len(values)==1:days_unique[k+'_unique_days']+=1
+             if values=={op}:days_unique[k+'_unique_equal_daily_open_days']+=1
+            if marks.get('primary_O_positive_size')==marks.get('primary_Q') and marks.get('primary_Q'):days_unique['primary_O_Q_agree_days']+=1
+            counts['days']+=1
+           print(json.dumps({'status':'PRIMARY_OPEN_CODE_DIAGNOSTIC_NOT_CERTIFIED','counts':dict(counts),'condition_counts':dict(condition_counts),'days':dict(days_unique),'min_primary_O_seconds_from_0930':round(min(open_offsets),3) if open_offsets else None,'max_primary_O_seconds_from_0930':round(max(open_offsets),3) if open_offsets else None,'correction_and_execution_time_unknown':True,'holdout_unopened':True,'no_individual_market_data':True},sort_keys=True))
+          try:run()
+          except Exception as e:
+           print('PROBE_FAILED_'+(str(e) if type(e)==RuntimeError and re.fullmatch(r'[A-Z_a-z0-9]+',str(e)) else type(e).__name__));raise SystemExit(1)
+          PY
