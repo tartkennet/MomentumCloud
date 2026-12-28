@@ -62,3 +62,16 @@ test('Sweden uses a different journal version and verified feed',()=>{
  assert.throws(()=>api.validate(se,manifest,'2027-01-06'),/INVALID/);
  assert.throws(()=>api.validate({...se,feed:'SIP'},manifest,'2027-01-06','SE'),/INVALID/);
 });
+
+test('limited pilot is separately identified; never accepts a strict or mixed-market journal',()=>{
+ const snap={...make(),version:api.PILOT_VERSION.US,market:'US',scope:'LIMITED_PILOT',eligible_tickers:['ABC'],full_market_screen_verified:false,feed:'CONSOLIDATED_VERIFIED',source_journal_sha256:'a'.repeat(64),prelock_sha256:'b'.repeat(64)};
+ const m={version:snap.version,market:snap.market,source_journal_sha256:snap.source_journal_sha256,prelock_sha256:snap.prelock_sha256,as_of:snap.as_of};
+ const result=api.validatePilot(snap,m,'2027-01-06');
+ assert.equal(result.scope,'LIMITED_PILOT');assert.equal(result.cash_sek,22500);
+ assert.equal(result.source_journal_sha256,undefined);assert.equal(result.full_market_screen_verified,false);
+ assert.throws(()=>api.validate(snap,manifest,'2027-01-06'));
+ assert.throws(()=>api.validatePilot({...snap,full_market_screen_verified:true},m,'2027-01-06'));
+ assert.throws(()=>api.validatePilot(snap,{...m,source_journal_sha256:'c'.repeat(64)},'2027-01-06'));
+ assert.throws(()=>api.validatePilot({...snap,trades:[{...snap.trades[0],shares:1}]},m,'2027-01-06'));
+ assert.throws(()=>api.validatePilot(snap,m,'2027-01-06','SE'));
+});

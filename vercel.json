@@ -3,8 +3,12 @@
   "framework": null,
   "cleanUrls": true,
   "functions": {
-    "api/momentum2.js": {"maxDuration": 60},
-    "api/momentum2-se.js": {"maxDuration": 60}
+    "api/momentum2.js": {
+      "maxDuration": 60
+    },
+    "api/momentum2-se.js": {
+      "maxDuration": 60
+    }
   },
   "git": {
     "deploymentEnabled": {
@@ -15,7 +19,9 @@
       "best-v2-observed-snapshots": false,
       "best-v2-user-snapshots": false,
       "momentum2-observed-snapshots": false,
-      "momentum2-se-observed-snapshots": false
+      "momentum2-se-observed-snapshots": false,
+      "roic-usa-pilot-observed": false,
+      "roic-sverige-pilot-observed": false
     }
   }
 }
