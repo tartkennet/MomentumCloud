@@ -22,8 +22,9 @@
     <main>
       <div class="page-heading">
         <p class="eyebrow">FRAMÅTTEST · INGA VERKLIGA ORDRAR</p>
-        <h1>ROIC Sverige</h1>
-        <p>Fiktiv svensk depå i kronor. Startar oberoende av USA när dagens data och användningsvillkor har verifierats.</p>
+        <h1 id="portfolio-title">ROIC Sverige · begränsad pilot</h1>
+        <p id="portfolio-scope">En separat fiktiv depå med ett i förväg låst, begränsat urval. Inte en färdig helmarknadsmodell.</p>
+        <p><a id="scope-switch" href="?strict=1">Visa strikt ROIC separat →</a></p>
       </div>
       <section class="card status-card" aria-live="polite">
         <h2 id="paper-status">Inväntar första verifierade urvalet</h2>
@@ -32,6 +33,7 @@
       <section class="summary-grid" aria-label="Depån i siffror">
         <article class="card"><span class="stat-number" id="start-capital">25 000 kr</span>Fiktivt startkapital</article>
         <article class="card"><span class="stat-number" id="value">Ingen värdering</span>Verifierat portföljvärde</article>
+        <article class="card"><span class="stat-number" id="cash">Inte beräknad</span>Kontant kassa</article>
         <article class="card"><span class="stat-number" id="return">Inte beräknad</span>Avkastning efter kostnader</article>
       </section>
       <section class="card">
@@ -53,7 +55,7 @@
         </div>
       </section>
       <details class="card">
-        <summary>Regler för framåttestet</summary>
+        <summary>Regler för den separata strikta modellen</summary>
         <p>Det första verifierade urvalet låses före handelsdagen. Fiktiva köp tidigast på nästa ordinarie stängningskurs. Inga köp hämtas från ett historiskt test.</p>
         <p>Högst tio innehav i hela aktier. Kontrollerad positiv nettovinst, omsättnings- och rörelseresultattillväxt, fritt kassaflöde, ROIC och skuld. Ombalansering halvårsvis. Simulerat courtage och kurseffekt dras av. Ingen valutaväxling i den svenska depån.</p>
         <p>Inga verkliga pengar används. <a href="/roic-usa">ROIC USA</a> är en separat depå med egen start.</p>
